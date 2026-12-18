@@ -32,6 +32,11 @@ internal sealed class ZoomOverlay : Form
         _thermalEnabled = !_thermalEnabled;
         // The native magnifier and software thermal renderer must never overlap.
         if (_magnifier != IntPtr.Zero) ShowWindow(_magnifier, _thermalEnabled ? 0 : 5);
+        if (_reticle != null)
+        {
+            if (_thermalEnabled) _reticle.Hide();
+            else if (_isVisible) { _reticle.Bounds = Bounds; _reticle.Show(); _reticle.BringToFront(); }
+        }
         Invalidate();
     }
 
