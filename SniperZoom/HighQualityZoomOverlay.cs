@@ -16,6 +16,13 @@ internal sealed class ZoomOverlay : Form
     private bool _hasPreviousLuma;
     private long _lastMotionScan;
     private RectangleF? _motionBounds;
+    private bool _thermalEnabled;
+
+    public void ToggleThermal()
+    {
+        _thermalEnabled = !_thermalEnabled;
+        Invalidate();
+    }
 
     public ZoomOverlay()
     {
@@ -131,10 +138,12 @@ internal sealed class ZoomOverlay : Form
 
             using (var outputGraphics = Graphics.FromImage(_frame))
             {
-                outputGraphics.CompositingQuality = CompositingQuality.HighSpeed;
-                outputGraphics.InterpolationMode = InterpolationMode.Bilinear;
-                outputGraphics.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+                outputGraphics.CompositingQuality = CompositingQuality.HighQuality;
+                outputGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                outputGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                outputGraphics.SmoothingMode = SmoothingMode.HighQuality;
                 outputGraphics.DrawImage(_capture, new Rectangle(0, 0, Width, Height));
+                if (_thermalEnabled) ApplyThermal(_frame);
             }
 
             // Lightweight frame-difference scan at 12.5 Hz and only 48x48 samples.
@@ -182,6 +191,39 @@ internal sealed class ZoomOverlay : Form
         e.Graphics.DrawEllipse(border, 2, 2, Width - 5, Height - 5);
     }
 
+
+    private static void ApplyThermal(Bitmap bitmap)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = data.Stride;
+            int length = Math.Abs(stride) * bitmap.Height;
+            byte[] pixels = new byte[length];
+            Marshal.Copy(data.Scan0, pixels, 0, length);
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < bitmap.Width; x++)
+                {
+                    int i = row + x * 4;
+                    double v = (pixels[i + 2] * 0.299 + pixels[i + 1] * 0.587 + pixels[i] * 0.114) / 255.0;
+                    // False-color thermal palette: black -> violet -> red -> orange -> yellow -> white.
+                    double r, g, b;
+                    if (v < 0.25) { double t = v / 0.25; r = 20 + 80*t; g = 0; b = 35 + 150*t; }
+                    else if (v < 0.50) { double t = (v-0.25)/0.25; r = 100 + 155*t; g = 0; b = 185*(1-t); }
+                    else if (v < 0.75) { double t = (v-0.50)/0.25; r = 255; g = 150*t; b = 0; }
+                    else { double t = (v-0.75)/0.25; r = 255; g = 150 + 105*t; b = 255*t; }
+                    pixels[i] = (byte)Math.Clamp((int)b, 0, 255);
+                    pixels[i + 1] = (byte)Math.Clamp((int)g, 0, 255);
+                    pixels[i + 2] = (byte)Math.Clamp((int)r, 0, 255);
+                }
+            }
+            Marshal.Copy(pixels, 0, data.Scan0, length);
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
 
     private void ScanMotion(Bitmap source)
     {
