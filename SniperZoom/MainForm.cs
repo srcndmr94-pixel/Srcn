@@ -91,7 +91,7 @@ internal sealed class MainForm : Form
         _hint.Location = new Point(28, 357);
         _hint.Size = new Size(585, 90);
         _hint.ForeColor = Color.FromArgb(155, 169, 186);
-        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat       F9  Zoom seviyesini değiştir\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nGörüntü: Lanczos-3 ölçekleme + hafif kenar keskinleştirme.\nPencereyi kapatmak programdan tamamen çıkar.";
+        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat       F9  Zoom seviyesini değiştir       F1  Termal görüş\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nTermal görünüm sahte renk filtresidir; gerçek ısı ölçümü yapmaz.\nPencereyi kapatmak programdan tamamen çıkar.";
         Controls.Add(_hint);
 
         _uiTimer.Tick += (_, _) => RefreshStatus();
