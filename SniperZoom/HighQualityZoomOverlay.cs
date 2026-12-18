@@ -7,7 +7,7 @@ namespace SniperZoom;
 // High-quality external magnifier renderer. It never injects into or modifies the game.
 internal sealed class ZoomOverlay : Form
 {
-    private const int WS_EX_TRANSPARENT = 0x00000020, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000;
+    private const int WS_EX_TRANSPARENT = 0x00000020, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000, WS_EX_LAYERED = 0x00080000;
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
     private Bitmap? _frame;
     private Bitmap? _workingFrame;
@@ -59,11 +59,9 @@ internal sealed class ZoomOverlay : Form
         get
         {
             var cp = base.CreateParams;
-            // WS_EX_TRANSPARENT + WS_EX_LAYERED makes the visual overlay
-            // pass mouse input through to the game underneath.
-            // A layered parent breaks the native Magnifier child on some Windows
-            // compositor paths. Keep it non-layered and clip child drawing correctly.
-            cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            // Layered + transparent is required to pass mouse input through
+            // to the game in another process. This renderer has no child HWND.
+            cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
             return cp;
         }
     }
@@ -71,17 +69,17 @@ internal sealed class ZoomOverlay : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Use the tested software capture path. The native Magnifier child was
-        // producing a blank white surface on this compositor/window combination.
+        // Keep the layered surface fully opaque while WS_EX_TRANSPARENT forwards
+        // mouse input to the game underneath.
+        SetLayeredWindowAttributes(Handle, 0, 255, 0x00000002);
     }
 
     public void ShowOverlay()
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
 
-        // A larger lens increases the number of real desktop pixels available
-        // to the 8x crop. Keep it large enough to avoid a tiny 60px source patch.
-        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.68), 680, 980);
+        // Keep useful 8x source sampling without covering most of the game view.
+        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.48), 440, 680);
         diameter = Math.Min(diameter, Math.Min(area.Width, area.Height) - 32);
         _lensSize = diameter;
         Size = new Size(diameter, diameter);
@@ -314,6 +312,10 @@ internal sealed class ZoomOverlay : Form
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);
 }
 
 
