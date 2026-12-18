@@ -132,8 +132,33 @@ internal sealed class ZoomOverlay : Form
         {
             if (_frame != null) e.Graphics.DrawImageUnscaled(_frame, 0, 0);
         }
+        // Fixed center reticle: stays aligned with the center of the magnified view.
+        // Dark outline keeps the thin white crosshair visible on both bright and dark scenes.
+        float cx = Width / 2f;
+        float cy = Height / 2f;
+        float arm = Math.Clamp(Math.Min(Width, Height) * 0.045f, 10f, 22f);
+        float gap = Math.Clamp(arm * 0.38f, 4f, 8f);
+        using (var outline = new Pen(Color.FromArgb(210, 0, 0, 0), 3.2f))
+        using (var reticle = new Pen(Color.FromArgb(245, 255, 255, 255), 1.35f))
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            DrawReticleLines(e.Graphics, outline, cx, cy, arm, gap);
+            DrawReticleLines(e.Graphics, reticle, cx, cy, arm, gap);
+            e.Graphics.FillEllipse(Brushes.Black, cx - 2.1f, cy - 2.1f, 4.2f, 4.2f);
+            e.Graphics.FillEllipse(Brushes.White, cx - 0.9f, cy - 0.9f, 1.8f, 1.8f);
+        }
+
         using var border = new Pen(Color.FromArgb(225, 92, 184, 255), 2);
         e.Graphics.DrawRectangle(border, 1, 1, Width - 3, Height - 3);
+    }
+
+
+    private static void DrawReticleLines(Graphics graphics, Pen pen, float cx, float cy, float arm, float gap)
+    {
+        graphics.DrawLine(pen, cx - arm, cy, cx - gap, cy);
+        graphics.DrawLine(pen, cx + gap, cy, cx + arm, cy);
+        graphics.DrawLine(pen, cx, cy - arm, cx, cy - gap);
+        graphics.DrawLine(pen, cx, cy + gap, cx, cy + arm);
     }
 
     protected override void Dispose(bool disposing)
