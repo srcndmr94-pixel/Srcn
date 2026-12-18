@@ -91,7 +91,7 @@ internal sealed class MainForm : Form
         _hint.Location = new Point(28, 357);
         _hint.Size = new Size(585, 90);
         _hint.ForeColor = Color.FromArgb(155, 169, 186);
-        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat       F9  Zoom seviyesini değiştir       F1  Termal görüş\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nTermal görünüm sahte renk filtresidir; gerçek ısı ölçümü yapmaz.\nPencereyi kapatmak programdan tamamen çıkar.";
+        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat       F9  Zoom seviyesini değiştir       F1  Termal görüş\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nFPS değeri büyütecin yakalama hızıdır; oyunun gerçek FPS değeri değildir.\nTermal görünüm sahte renk filtresidir; gerçek ısı ölçümü yapmaz.\nPencereyi kapatmak programdan tamamen çıkar.";
         Controls.Add(_hint);
 
         _uiTimer.Tick += (_, _) => RefreshStatus();
@@ -111,7 +111,7 @@ internal sealed class MainForm : Form
         if (IsDisposed) return;
         _updating = true;
         var active = _controller.IsEnabled;
-        _status.Text = active ? "●  BÜYÜTEÇ AÇIK" : "○  BÜYÜTEÇ KAPALI";
+        _status.Text = active ? $"●  BÜYÜTEÇ AÇIK  ·  { _controller.CaptureFps:0} FPS YAKALAMA" : "○  BÜYÜTEÇ KAPALI";
         _status.ForeColor = active ? Color.FromArgb(83, 220, 157) : Color.FromArgb(238, 170, 95);
         _toggle.Text = active ? "BÜYÜTEÇİ KAPAT" : "BÜYÜTEÇİ BAŞLAT";
         _toggle.BackColor = active ? Color.FromArgb(185, 75, 68) : Color.FromArgb(30, 158, 111);
