@@ -9,8 +9,10 @@ internal sealed class ZoomOverlay : Form
 {
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
     private Bitmap? _frame;
+    private Bitmap? _workingFrame;
     private Bitmap? _capture;
     private readonly object _frameLock = new();
+    private readonly object _renderLock = new();
     private byte[] _sharpenSource = Array.Empty<byte>();
     private byte[] _sharpenDestination = Array.Empty<byte>();
     private byte[] _thermalPixels = Array.Empty<byte>();
@@ -123,11 +125,12 @@ internal sealed class ZoomOverlay : Form
         var top = Math.Clamp(cursor.Y - sourceSize / 2, bounds.Top, bounds.Bottom - sourceSize);
         var captureRect = new Rectangle(left, top, sourceSize, sourceSize);
 
-        lock (_frameLock)
+        lock (_renderLock)
         {
             if (_disposed || !_isVisible) return;
 
-            // Reuse bitmaps and pixel buffers across frames to avoid recurring allocations.
+            // The worker owns the capture and work bitmap. The UI paints a separate
+            // published frame, so expensive scaling never holds the paint lock.
             if (_capture == null || _capture.Width != sourceSize || _capture.Height != sourceSize)
             {
                 _capture?.Dispose();
@@ -135,23 +138,38 @@ internal sealed class ZoomOverlay : Form
             }
             if (_frame == null || _frame.Width != diameter || _frame.Height != diameter)
             {
-                _frame?.Dispose();
-                _frame = new Bitmap(diameter, diameter, PixelFormat.Format32bppArgb);
+                lock (_frameLock)
+                {
+                    _frame?.Dispose();
+                    _frame = new Bitmap(diameter, diameter, PixelFormat.Format32bppArgb);
+                }
+            }
+            if (_workingFrame == null || _workingFrame.Width != diameter || _workingFrame.Height != diameter)
+            {
+                _workingFrame?.Dispose();
+                _workingFrame = new Bitmap(diameter, diameter, PixelFormat.Format32bppArgb);
             }
 
             using (var captureGraphics = Graphics.FromImage(_capture))
                 captureGraphics.CopyFromScreen(captureRect.Location, Point.Empty, captureRect.Size,
                     CopyPixelOperation.SourceCopy);
 
-            using (var outputGraphics = Graphics.FromImage(_frame))
+            using (var outputGraphics = Graphics.FromImage(_workingFrame))
             {
                 outputGraphics.CompositingQuality = CompositingQuality.HighQuality;
                 outputGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 outputGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 outputGraphics.SmoothingMode = SmoothingMode.HighQuality;
                 outputGraphics.DrawImage(_capture, new Rectangle(0, 0, diameter, diameter));
-                ApplySharpening(_frame);
-                if (_thermalEnabled) ApplyThermal(_frame);
+                ApplySharpening(_workingFrame);
+                if (_thermalEnabled) ApplyThermal(_workingFrame);
+            }
+
+            lock (_frameLock)
+            {
+                if (_disposed || !_isVisible) return;
+                // Swap completed frames; OnPaint only holds this lock for the quick draw.
+                (_frame, _workingFrame) = (_workingFrame, _frame);
             }
         }
 
@@ -289,11 +307,16 @@ internal sealed class ZoomOverlay : Form
         {
             RestoreCursor();
             _isVisible = false;
-            lock (_frameLock)
+            lock (_renderLock)
             {
                 _disposed = true;
-                _frame?.Dispose();
-                _frame = null;
+                lock (_frameLock)
+                {
+                    _frame?.Dispose();
+                    _frame = null;
+                    _workingFrame?.Dispose();
+                    _workingFrame = null;
+                }
                 _capture?.Dispose();
                 _capture = null;
                 _sharpenSource = Array.Empty<byte>();
