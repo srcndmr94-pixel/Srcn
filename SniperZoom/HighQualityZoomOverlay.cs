@@ -8,6 +8,12 @@ namespace SniperZoom;
 internal sealed class ZoomOverlay : Form
 {
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+    private const int WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000;
+    private const int WS_CLIPSIBLINGS = 0x04000000, WS_CLIPCHILDREN = 0x02000000;
+    private IntPtr _magnifier;
+    private bool _magInitialized;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
     private Bitmap? _frame;
     private Bitmap? _workingFrame;
     private Bitmap? _capture;
@@ -68,7 +74,21 @@ internal sealed class ZoomOverlay : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Prevent the magnifier window from being captured into its own image.
+        // Windows Magnification control uses the desktop compositor instead of
+        // repeatedly copying a tiny bitmap and stretching it in GDI+.
+        _magInitialized = MagInitialize();
+        if (_magInitialized)
+        {
+            _magnifier = CreateWindowEx(0, "Magnifier", null,
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                0, 0, ClientSize.Width, ClientSize.Height, Handle, IntPtr.Zero,
+                GetModuleHandle(null), IntPtr.Zero);
+            if (_magnifier == IntPtr.Zero)
+            {
+                MagUninitialize();
+                _magInitialized = false;
+            }
+        }
         SetWindowDisplayAffinity(Handle, WDA_EXCLUDEFROMCAPTURE);
     }
 
@@ -76,10 +96,11 @@ internal sealed class ZoomOverlay : Form
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
 
-        // Smaller circular lens reduces capture and drawing cost: 1080p=300px, 1440p/2K=360px.
-        var scale = Math.Clamp(area.Height / 1080.0, 1.0, 1.20);
-        var diameter = Math.Min((int)Math.Round(300 * scale), Math.Min(area.Width, area.Height) - 32);
-        diameter = Math.Max(240, diameter);
+        // A larger lens gives the eye more displayed pixels. At 8x, a 300px
+        // lens only has ~37 source pixels; 45% of screen height is a better
+        // practical viewport on 1080p/1440p displays.
+        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.45), 480, 720);
+        diameter = Math.Min(diameter, Math.Min(area.Width, area.Height) - 32);
         _lensSize = diameter;
         Size = new Size(diameter, diameter);
         UpdateCircularRegion();
@@ -123,6 +144,16 @@ internal sealed class ZoomOverlay : Form
         var left = Math.Clamp(cursor.X - sourceSize / 2, bounds.Left, bounds.Right - sourceSize);
         var top = Math.Clamp(cursor.Y - sourceSize / 2, bounds.Top, bounds.Bottom - sourceSize);
         var captureRect = new Rectangle(left, top, sourceSize, sourceSize);
+
+        // Default view: compositor-backed Windows magnifier. Software rendering
+        // remains available for thermal false-colour mode.
+        if (!_thermalEnabled && _magnifier != IntPtr.Zero)
+        {
+            var source = new NativeRect { Left = left, Top = top,
+                Right = left + sourceSize, Bottom = top + sourceSize };
+            MagSetWindowSource(_magnifier, source);
+            return;
+        }
 
         lock (_renderLock)
         {
@@ -257,6 +288,9 @@ internal sealed class ZoomOverlay : Form
     {
         base.OnSizeChanged(e);
         UpdateCircularRegion();
+        if (_magnifier != IntPtr.Zero)
+            SetWindowPos(_magnifier, IntPtr.Zero, 0, 0, ClientSize.Width,
+                ClientSize.Height, 0x0004 | 0x0010);
     }
 
     private void UpdateCircularRegion()
@@ -283,6 +317,16 @@ internal sealed class ZoomOverlay : Form
         {
             RestoreCursor();
             _isVisible = false;
+            if (_magnifier != IntPtr.Zero)
+            {
+                DestroyWindow(_magnifier);
+                _magnifier = IntPtr.Zero;
+            }
+            if (_magInitialized)
+            {
+                MagUninitialize();
+                _magInitialized = false;
+            }
             lock (_renderLock)
             {
                 _disposed = true;
@@ -300,6 +344,26 @@ internal sealed class ZoomOverlay : Form
         }
         base.Dispose(disposing);
     }
+
+    [DllImport("Magnification.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MagInitialize();
+    [DllImport("Magnification.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MagUninitialize();
+    [DllImport("Magnification.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MagSetWindowSource(IntPtr hwnd, NativeRect source);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowEx(int exStyle, string className, string? windowName,
+        int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu,
+        IntPtr instance, IntPtr param);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? moduleName);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
