@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
 namespace SniperZoom;
@@ -17,9 +18,8 @@ internal sealed class ZoomOverlay : Form
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.Black;
-        // Base size is tuned for 1920x1080. Scale proportionally on 1440p/2K
-        // and larger displays while keeping the 3:2 magnifier aspect ratio.
-        Size = new Size(420, 280);
+        // The magnifier is a circular lens, so its window and captured image are square.
+        Size = new Size(420, 420);
         DoubleBuffered = true;
     }
 
@@ -61,18 +61,12 @@ internal sealed class ZoomOverlay : Form
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
 
-        // 1080p => 420x280; 1440p (typical 2K) => 560x373.
-        // Clamp scaling for smaller laptops and very large displays.
+        // 1080p => 420x420; 1440p/2K => 560x560. Keep the lens perfectly circular.
         var scale = Math.Clamp(area.Height / 1080.0, 0.85, 1.60);
-        var targetWidth = Math.Min((int)Math.Round(420 * scale), area.Width - 32);
-        var targetHeight = (int)Math.Round(targetWidth * 2.0 / 3.0);
-        if (targetHeight > area.Height - 32)
-        {
-            targetHeight = area.Height - 32;
-            targetWidth = (int)Math.Round(targetHeight * 1.5);
-        }
-
-        Size = new Size(Math.Max(240, targetWidth), Math.Max(160, targetHeight));
+        var diameter = Math.Min((int)Math.Round(420 * scale), Math.Min(area.Width, area.Height) - 32);
+        diameter = Math.Max(240, diameter);
+        Size = new Size(diameter, diameter);
+        UpdateCircularRegion();
         Location = new Point(area.Left + (area.Width - Width) / 2,
                              area.Top + (area.Height - Height) / 2);
         Show();
@@ -105,8 +99,9 @@ internal sealed class ZoomOverlay : Form
         if (!Visible) return;
 
         var bounds = Screen.FromPoint(cursor).Bounds;
-        var sw = Math.Max(1, Width / zoom);
-        var sh = Math.Max(1, Height / zoom);
+        var diameter = Math.Min(Width, Height);
+        var sw = Math.Max(1, diameter / zoom);
+        var sh = sw;
         var left = Math.Clamp(cursor.X - sw / 2, bounds.Left, bounds.Right - sw);
         var top = Math.Clamp(cursor.Y - sh / 2, bounds.Top, bounds.Bottom - sh);
         var captureRect = new Rectangle(left, top, sw, sh);
@@ -148,10 +143,26 @@ internal sealed class ZoomOverlay : Form
             e.Graphics.FillEllipse(Brushes.White, cx - 0.9f, cy - 0.9f, 1.8f, 1.8f);
         }
 
-        using var border = new Pen(Color.FromArgb(225, 92, 184, 255), 2);
-        e.Graphics.DrawRectangle(border, 1, 1, Width - 3, Height - 3);
+        using var border = new Pen(Color.FromArgb(235, 92, 184, 255), 3);
+        e.Graphics.DrawEllipse(border, 2, 2, Width - 5, Height - 5);
     }
 
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        UpdateCircularRegion();
+    }
+
+    private void UpdateCircularRegion()
+    {
+        if (Width <= 0 || Height <= 0) return;
+        var oldRegion = Region;
+        using var path = new GraphicsPath();
+        path.AddEllipse(0, 0, Width, Height);
+        Region = new Region(path);
+        oldRegion?.Dispose();
+    }
 
     private static void DrawReticleLines(Graphics graphics, Pen pen, float cx, float cy, float arm, float gap)
     {
