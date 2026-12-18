@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>SniperZoom</AssemblyName>
+    <Product>Sniper Zoom</Product>
     <RootNamespace>SniperZoom</RootNamespace>
   </PropertyGroup>
 </Project>
