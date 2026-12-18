@@ -11,11 +11,6 @@ internal sealed class ZoomOverlay : Form
     private Bitmap? _frame;
     private Bitmap? _capture;
     private readonly object _frameLock = new();
-    private const int MotionGrid = 48;
-    private readonly byte[] _previousLuma = new byte[MotionGrid * MotionGrid];
-    private bool _hasPreviousLuma;
-    private long _lastMotionScan;
-    private RectangleF? _motionBounds;
     private bool _thermalEnabled;
 
     public void ToggleThermal()
@@ -143,17 +138,10 @@ internal sealed class ZoomOverlay : Form
                 outputGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 outputGraphics.SmoothingMode = SmoothingMode.HighQuality;
                 outputGraphics.DrawImage(_capture, new Rectangle(0, 0, Width, Height));
+                ApplySharpening(_frame);
                 if (_thermalEnabled) ApplyThermal(_frame);
             }
 
-            // Lightweight frame-difference scan at 12.5 Hz and only 48x48 samples.
-            // This highlights motion regions; it does not identify people or control aim.
-            var now = Environment.TickCount64;
-            if (now - _lastMotionScan >= 80)
-            {
-                _lastMotionScan = now;
-                ScanMotion(_capture);
-            }
         }
         Invalidate();
     }
@@ -165,12 +153,6 @@ internal sealed class ZoomOverlay : Form
         {
             if (_frame != null) e.Graphics.DrawImageUnscaled(_frame, 0, 0);
         }
-        if (_motionBounds is RectangleF motion)
-        {
-            using var motionPen = new Pen(Color.Lime, 2.2f);
-            e.Graphics.DrawRectangle(motionPen, motion.X, motion.Y, motion.Width, motion.Height);
-        }
-
         // Fixed center reticle: stays aligned with the center of the magnified view.
         // Dark outline keeps the thin white crosshair visible on both bright and dark scenes.
         float cx = Width / 2f;
@@ -191,6 +173,38 @@ internal sealed class ZoomOverlay : Form
         e.Graphics.DrawEllipse(border, 2, 2, Width - 5, Height - 5);
     }
 
+
+    // Mild unsharp mask after scaling counters the softness introduced by interpolation.
+    // It improves edge contrast but cannot recreate detail absent from the source pixels.
+    private static void ApplySharpening(Bitmap bitmap)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = data.Stride;
+            int length = Math.Abs(stride) * bitmap.Height;
+            byte[] src = new byte[length];
+            byte[] dst = new byte[length];
+            Marshal.Copy(data.Scan0, src, 0, length);
+            Buffer.BlockCopy(src, 0, dst, 0, length);
+            for (int y = 1; y < bitmap.Height - 1; y++)
+            for (int x = 1; x < bitmap.Width - 1; x++)
+            {
+                int i = y * stride + x * 4;
+                for (int ch = 0; ch < 3; ch++)
+                {
+                    int blur = (src[i - stride - 4 + ch] + src[i - stride + ch] + src[i - stride + 4 + ch] +
+                                src[i - 4 + ch] + src[i + ch] + src[i + 4 + ch] +
+                                src[i + stride - 4 + ch] + src[i + stride + ch] + src[i + stride + 4 + ch]) / 9;
+                    int value = src[i + ch] + (int)((src[i + ch] - blur) * 0.85);
+                    dst[i + ch] = (byte)Math.Clamp(value, 0, 255);
+                }
+            }
+            Marshal.Copy(dst, 0, data.Scan0, length);
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
 
     private static void ApplyThermal(Bitmap bitmap)
     {
@@ -223,46 +237,6 @@ internal sealed class ZoomOverlay : Form
             Marshal.Copy(pixels, 0, data.Scan0, length);
         }
         finally { bitmap.UnlockBits(data); }
-    }
-
-    private void ScanMotion(Bitmap source)
-    {
-        int minX = MotionGrid, minY = MotionGrid, maxX = -1, maxY = -1;
-        int changed = 0;
-        for (int gy = 0; gy < MotionGrid; gy++)
-        {
-            int py = Math.Min(source.Height - 1, gy * source.Height / MotionGrid);
-            for (int gx = 0; gx < MotionGrid; gx++)
-            {
-                int px = Math.Min(source.Width - 1, gx * source.Width / MotionGrid);
-                var color = source.GetPixel(px, py);
-                byte luma = (byte)((color.R * 77 + color.G * 150 + color.B * 29) >> 8);
-                int index = gy * MotionGrid + gx;
-                if (_hasPreviousLuma && Math.Abs(luma - _previousLuma[index]) > 32)
-                {
-                    changed++;
-                    minX = Math.Min(minX, gx); minY = Math.Min(minY, gy);
-                    maxX = Math.Max(maxX, gx); maxY = Math.Max(maxY, gy);
-                }
-                _previousLuma[index] = luma;
-            }
-        }
-        _hasPreviousLuma = true;
-
-        // Ignore tiny flicker/noise and near-full-frame changes such as flashes.
-        if (changed >= 8 && changed <= MotionGrid * MotionGrid / 3 &&
-            maxX >= minX && maxY >= minY)
-        {
-            float sx = Width / (float)MotionGrid;
-            float sy = Height / (float)MotionGrid;
-            _motionBounds = new RectangleF(minX * sx, minY * sy,
-                Math.Max(sx * 2, (maxX - minX + 1) * sx),
-                Math.Max(sy * 2, (maxY - minY + 1) * sy));
-        }
-        else
-        {
-            _motionBounds = null;
-        }
     }
 
     protected override void OnSizeChanged(EventArgs e)
