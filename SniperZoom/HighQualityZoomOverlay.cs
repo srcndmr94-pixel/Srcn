@@ -30,7 +30,9 @@ internal sealed class ZoomOverlay : Form
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= 0x20 | 0x80 | 0x08000000;
+            // WS_EX_TRANSPARENT + WS_EX_LAYERED makes the visual overlay
+            // pass mouse input through to the game underneath.
+            cp.ExStyle |= 0x20 | 0x80 | 0x08000000 | 0x00080000;
             return cp;
         }
     }
@@ -61,12 +63,28 @@ internal sealed class ZoomOverlay : Form
         Location = new Point(area.Left + (area.Width - Width) / 2,
                              area.Top + (area.Height - Height) / 2);
         Show();
+        SetLayeredWindowAttributes(Handle, 0, 255, 0x00000002); // fully opaque, click-through
         SetWindowPos(Handle, new IntPtr(-1), Left, Top, Width, Height, 0x0010 | 0x0040);
+        if (!_cursorHidden)
+        {
+            Cursor.Hide();
+            _cursorHidden = true;
+        }
     }
+
+    private bool _cursorHidden;
 
     public void HideOverlay()
     {
         if (Visible) Hide();
+        RestoreCursor();
+    }
+
+    private void RestoreCursor()
+    {
+        if (!_cursorHidden) return;
+        Cursor.Show();
+        _cursorHidden = false;
     }
 
     public void UpdateView(Point cursor, int zoom)
@@ -109,6 +127,7 @@ internal sealed class ZoomOverlay : Form
     {
         if (disposing)
         {
+            RestoreCursor();
             lock (_frameLock)
             {
                 _frame?.Dispose();
@@ -120,6 +139,9 @@ internal sealed class ZoomOverlay : Form
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y,
