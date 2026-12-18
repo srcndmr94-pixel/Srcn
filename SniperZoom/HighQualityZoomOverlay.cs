@@ -78,8 +78,9 @@ internal sealed class ZoomOverlay : Form
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
 
-        // Keep useful 8x source sampling without covering most of the game view.
-        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.48), 440, 680);
+        // Compact scope-sized lens. The previous 48%-of-screen lens covered
+        // a huge part of the game; keep the overlay close to a normal optic size.
+        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.20), 190, 260);
         diameter = Math.Min(diameter, Math.Min(area.Width, area.Height) - 32);
         _lensSize = diameter;
         Size = new Size(diameter, diameter);
