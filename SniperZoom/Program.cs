@@ -105,7 +105,7 @@ internal sealed class ZoomController : IDisposable
     private void SetLevel(int index)
     {
         _levelIndex = index;
-        if (_enabled) UpdateMagnifier();
+        if (_enabled) _refreshTimer.Change(0, Timeout.Infinite);
     }
 
     private void OnRefreshTimer(object? state)
