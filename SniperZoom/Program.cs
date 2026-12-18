@@ -129,9 +129,12 @@ internal sealed class ZoomController : IDisposable
             double elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             _averageUpdateMs = _averageUpdateMs * 0.80 + elapsedMs * 0.20;
 
-            // Adapt capture cadence to measured work. This is capture FPS,
-            // not the game's presentation FPS; no game process or memory is inspected.
-            nextDelayMs = Math.Clamp((int)Math.Ceiling(_averageUpdateMs * 1.35), 12, 40);
+            // Cap the magnifier capture loop at 80 FPS (12.5 ms start-to-start).
+            // If a frame takes longer, the next frame starts as soon as possible;
+            // the measured rate will naturally fall below 80 on slower hardware.
+            // This is capture FPS, not the game's presentation FPS.
+            const double targetFrameMs = 1000.0 / 80.0;
+            nextDelayMs = Math.Max(1, (int)Math.Ceiling(targetFrameMs - elapsedMs));
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
