@@ -80,6 +80,11 @@ internal sealed class MainForm : Form
         _toggle.Click += (_, _) => {
             _controller.ToggleFromUi();
             RefreshStatus();
+            if (_controller.IsEnabled)
+            {
+                // The settings window must not remain foreground and steal game input.
+                Hide();
+            }
         };
         panel.Controls.Add(_toggle);
 
