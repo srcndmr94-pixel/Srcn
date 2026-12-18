@@ -112,7 +112,7 @@ internal sealed class ZoomController : IDisposable
             menu.Items.Add("Çıkış", null, (_, _) => ExitThread());
             _tray = new NotifyIcon
             {
-                Icon = SystemIcons.Target,
+                Icon = SystemIcons.Application,
                 Text = "Sniper Zoom",
                 ContextMenuStrip = menu,
                 Visible = true
