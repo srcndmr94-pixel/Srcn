@@ -130,7 +130,7 @@ internal sealed class LegacyZoomOverlay : Form
     private IntPtr _magnifier;
     private bool _magInitialized;
 
-    public ZoomOverlay()
+    public LegacyZoomOverlay()
     {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
