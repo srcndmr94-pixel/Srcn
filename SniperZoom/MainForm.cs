@@ -33,7 +33,7 @@ internal sealed class MainForm : Form
             ForeColor = Color.White, AutoSize = true, Location = new Point(25, 13)
         });
         header.Controls.Add(new Label {
-            Text = "LANCZOS-3 GÖRÜNTÜ ÖLÇEKLEME · OYUN DIŞI BÜYÜTEÇ", ForeColor = Color.FromArgb(145, 160, 178),
+            Text = "YÜKSEK KALİTELİ ÖLÇEKLEME · TERMAL GÖRÜŞ", ForeColor = Color.FromArgb(145, 160, 178),
             AutoSize = true, Location = new Point(29, 58)
         });
         Controls.Add(header);
