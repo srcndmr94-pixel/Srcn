@@ -10,11 +10,18 @@ internal sealed class ZoomOverlay : Form
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
     private const int WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000;
     private const int WS_CLIPSIBLINGS = 0x04000000, WS_CLIPCHILDREN = 0x02000000;
+    private const int WS_EX_TRANSPARENT = 0x00000020, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000;
     private IntPtr _magnifier;
     private bool _magInitialized;
     private ReticleOverlay? _reticle;
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MagTransform
+    {
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 9)]
+        public float[] Values;
+    }
     private Bitmap? _frame;
     private Bitmap? _workingFrame;
     private Bitmap? _capture;
@@ -74,7 +81,10 @@ internal sealed class ZoomOverlay : Form
             var cp = base.CreateParams;
             // WS_EX_TRANSPARENT + WS_EX_LAYERED makes the visual overlay
             // pass mouse input through to the game underneath.
-            cp.ExStyle |= 0x20 | 0x80 | 0x08000000 | 0x00080000;
+            // A layered parent breaks the native Magnifier child on some Windows
+            // compositor paths. Keep it non-layered and clip child drawing correctly.
+            cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            cp.Style |= WS_CLIPCHILDREN;
             return cp;
         }
     }
@@ -88,7 +98,7 @@ internal sealed class ZoomOverlay : Form
         if (_magInitialized)
         {
             _magnifier = CreateWindowEx(0, "Magnifier", null,
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
                 0, 0, ClientSize.Width, ClientSize.Height, Handle, IntPtr.Zero,
                 GetModuleHandle(null), IntPtr.Zero);
             if (_magnifier == IntPtr.Zero)
@@ -167,7 +177,15 @@ internal sealed class ZoomOverlay : Form
         {
             var source = new NativeRect { Left = left, Top = top,
                 Right = left + sourceSize, Bottom = top + sourceSize };
-            MagSetWindowSource(_magnifier, source);
+            var transform = new MagTransform { Values = new float[9] };
+            transform.Values[0] = zoom;
+            transform.Values[4] = zoom;
+            transform.Values[8] = 1f;
+            // Set the source crop and transform together; check both native calls
+            // so a failed update never silently leaves an unzoomed desktop view.
+            if (!MagSetWindowSource(_magnifier, source) ||
+                !MagSetWindowTransform(_magnifier, ref transform))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             return;
         }
 
@@ -261,8 +279,8 @@ internal sealed class ZoomOverlay : Form
             e.Graphics.FillEllipse(Brushes.White, cx - 0.9f, cy - 0.9f, 1.8f, 1.8f);
         }
 
-        using var border = new Pen(Color.FromArgb(235, 92, 184, 255), 3);
-        e.Graphics.DrawEllipse(border, 2, 2, Width - 5, Height - 5);
+        // No second circular outline here: it created the stray purple arc
+        // over the game image. The magnifier host owns the lens boundary.
     }
 
 
@@ -376,6 +394,9 @@ internal sealed class ZoomOverlay : Form
     [DllImport("Magnification.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool MagSetWindowSource(IntPtr hwnd, NativeRect source);
+    [DllImport("Magnification.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MagSetWindowTransform(IntPtr hwnd, ref MagTransform transform);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateWindowEx(int exStyle, string className, string? windowName,
