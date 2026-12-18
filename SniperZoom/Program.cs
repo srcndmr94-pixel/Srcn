@@ -26,11 +26,12 @@ internal sealed class ZoomController : IDisposable
     private readonly ZoomOverlay _overlay = new();
     private readonly LowLevelMouseHook _mouseHook;
     private readonly HotKeyWindow _hotKeys;
-    private readonly System.Windows.Forms.Timer _refreshTimer;
+    private readonly System.Threading.Timer _refreshTimer;
     private readonly int[] _levels = [2, 4, 6, 8];
     private int _levelIndex = 0;
-    private bool _enabled;
-    private bool _disposed;
+    private volatile bool _enabled;
+    private volatile bool _disposed;
+    private int _updateInProgress;
     private double _averageUpdateMs = 8.0;
     private long _lastUpdateTimestamp;
     private double _averageFrameIntervalMs = 16.0;
@@ -44,15 +45,16 @@ internal sealed class ZoomController : IDisposable
         _mouseHook = new LowLevelMouseHook(OnMouseButton);
         _hotKeys = new HotKeyWindow();
         _hotKeys.HotKeyPressed += OnHotKey;
-        _refreshTimer = new System.Windows.Forms.Timer { Interval = 8 };
-        _refreshTimer.Tick += (_, _) => UpdateMagnifier();
+        // Capture runs on a worker thread; the WinForms UI remains responsive.
+        // One-shot scheduling prevents overlapping capture/processing frames.
+        _refreshTimer = new System.Threading.Timer(OnRefreshTimer, null,
+            Timeout.Infinite, Timeout.Infinite);
     }
 
     public void Run()
     {
         _hotKeys.Register();
         _mouseHook.Install();
-        _refreshTimer.Start();
         var menu = new ContextMenuStrip();
         menu.Items.Add("Arayüzü aç", null, (_, _) => MainForm.Current?.ShowFromTray());
         menu.Items.Add("Yakınlaştırmayı aç/kapat (F8)", null, (_, _) => Toggle());
@@ -83,10 +85,15 @@ internal sealed class ZoomController : IDisposable
         _enabled = !_enabled;
         if (_enabled)
         {
+            _lastUpdateTimestamp = 0;
             _overlay.ShowOverlay();
-            UpdateMagnifier();
+            _refreshTimer.Change(0, Timeout.Infinite);
         }
-        else _overlay.HideOverlay();
+        else
+        {
+            _refreshTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            _overlay.HideOverlay();
+        }
     }
 
     private void CycleZoom() => SetLevel((_levelIndex + 1) % _levels.Length);
@@ -98,41 +105,59 @@ internal sealed class ZoomController : IDisposable
     private void SetLevel(int index)
     {
         _levelIndex = index;
-        if (_enabled) UpdateMagnifier();
+        if (_enabled) _refreshTimer.Change(0, Timeout.Infinite);
     }
 
-    private void UpdateMagnifier()
+    private void OnRefreshTimer(object? state)
     {
-        if (!_enabled) return;
-        long started = Stopwatch.GetTimestamp();
-        long now = started;
-        if (_lastUpdateTimestamp != 0)
+        if (!_enabled || _disposed) return;
+        if (Interlocked.Exchange(ref _updateInProgress, 1) != 0) return;
+
+        int nextDelayMs = 16;
+        try
         {
-            double intervalMs = (now - _lastUpdateTimestamp) * 1000.0 / Stopwatch.Frequency;
-            _averageFrameIntervalMs = _averageFrameIntervalMs * 0.80 + intervalMs * 0.20;
+            long started = Stopwatch.GetTimestamp();
+            if (_lastUpdateTimestamp != 0)
+            {
+                double intervalMs = (started - _lastUpdateTimestamp) * 1000.0 / Stopwatch.Frequency;
+                _averageFrameIntervalMs = _averageFrameIntervalMs * 0.80 + intervalMs * 0.20;
+            }
+            _lastUpdateTimestamp = started;
+
+            _overlay.UpdateView(Cursor.Position, _levels[_levelIndex]);
+
+            double elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+            _averageUpdateMs = _averageUpdateMs * 0.80 + elapsedMs * 0.20;
+
+            // Adapt capture cadence to measured work. This is capture FPS,
+            // not the game's presentation FPS; no game process or memory is inspected.
+            nextDelayMs = Math.Clamp((int)Math.Ceiling(_averageUpdateMs * 1.35), 12, 40);
         }
-        _lastUpdateTimestamp = now;
-
-        var cursor = Cursor.Position;
-        _overlay.UpdateView(cursor, _levels[_levelIndex]);
-
-        double elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
-        _averageUpdateMs = _averageUpdateMs * 0.80 + elapsedMs * 0.20;
-        // Pace the capture loop to the measured cost so the magnifier does not
-        // continuously overload a slower PC. This is capture FPS, not game FPS.
-        _refreshTimer.Interval = Math.Clamp((int)Math.Ceiling(_averageUpdateMs * 1.5), 8, 33);
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+        catch (System.Runtime.InteropServices.ExternalException) { }
+        finally
+        {
+            Interlocked.Exchange(ref _updateInProgress, 0);
+            if (_enabled && !_disposed)
+            {
+                try { _refreshTimer.Change(nextDelayMs, Timeout.Infinite); }
+                catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        _refreshTimer.Stop();
+        _enabled = false;
+        _refreshTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        _refreshTimer.Dispose();
         _mouseHook.Dispose();
         _hotKeys.HotKeyPressed -= OnHotKey;
         _hotKeys.Dispose();
         _overlay.Dispose();
-        _refreshTimer.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
     }
 
