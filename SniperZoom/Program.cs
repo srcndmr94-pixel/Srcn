@@ -30,6 +30,9 @@ internal sealed class ZoomController : IDisposable
     private int _levelIndex = 0;
     private bool _enabled;
     private bool _disposed;
+    private NotifyIcon? _tray;
+    public bool IsEnabled => _enabled;
+    public int CurrentZoom => _levels[_levelIndex];
 
     public ZoomController()
     {
@@ -45,7 +48,14 @@ internal sealed class ZoomController : IDisposable
         _hotKeys.Register();
         _mouseHook.Install();
         _refreshTimer.Start();
-        Application.Run(new TrayContext(this));
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Arayüzü aç", null, (_, _) => MainForm.Current?.ShowFromTray());
+        menu.Items.Add("Yakınlaştırmayı aç/kapat (F8)", null, (_, _) => Toggle());
+        menu.Items.Add("Büyütmeyi değiştir (F9)", null, (_, _) => CycleZoom());
+        menu.Items.Add("Çıkış", null, (_, _) => Application.Exit());
+        _tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "Sniper Zoom", ContextMenuStrip = menu, Visible = true };
+        _tray.DoubleClick += (_, _) => MainForm.Current?.ShowFromTray();
+        Application.Run(new MainForm(this));
     }
 
     private void OnHotKey(int id)
@@ -74,6 +84,10 @@ internal sealed class ZoomController : IDisposable
 
     private void CycleZoom() => SetLevel((_levelIndex + 1) % _levels.Length);
 
+    public void SetZoom(int zoom) { var i = Array.IndexOf(_levels, zoom); SetLevel(i >= 0 ? i : 0); }
+    public void ToggleFromUi() => Toggle();
+    public void CycleFromUi() => CycleZoom();
+
     private void SetLevel(int index)
     {
         _levelIndex = index;
@@ -97,36 +111,10 @@ internal sealed class ZoomController : IDisposable
         _hotKeys.Dispose();
         _overlay.Dispose();
         _refreshTimer.Dispose();
+        if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
     }
 
-    private sealed class TrayContext : ApplicationContext
-    {
-        private readonly ZoomController _owner;
-        private readonly NotifyIcon _tray;
-        public TrayContext(ZoomController owner)
-        {
-            _owner = owner;
-            var menu = new ContextMenuStrip();
-            menu.Items.Add("Yakınlaştırmayı aç/kapat  (F8)", null, (_, _) => owner.Toggle());
-            menu.Items.Add("Büyütmeyi değiştir  (F9)", null, (_, _) => owner.CycleZoom());
-            menu.Items.Add("Çıkış", null, (_, _) => ExitThread());
-            _tray = new NotifyIcon
-            {
-                Icon = SystemIcons.Application,
-                Text = "Sniper Zoom",
-                ContextMenuStrip = menu,
-                Visible = true
-            };
-            _tray.DoubleClick += (_, _) => owner.Toggle();
-        }
-        protected override void ExitThreadCore()
-        {
-            _tray.Visible = false;
-            _tray.Dispose();
-            _owner.Dispose();
-            base.ExitThreadCore();
-        }
-    }
+
 }
 
 internal sealed class ZoomOverlay : Form
