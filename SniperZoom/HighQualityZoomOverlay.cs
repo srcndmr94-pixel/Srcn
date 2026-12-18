@@ -25,6 +25,19 @@ internal sealed class ZoomOverlay : Form
 
     protected override bool ShowWithoutActivation => true;
 
+    // Force hit-testing to pass through this overlay to the game window.
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCHITTEST = 0x0084;
+        const int HTTRANSPARENT = -1;
+        if (m.Msg == WM_NCHITTEST)
+        {
+            m.Result = new IntPtr(HTTRANSPARENT);
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
     protected override CreateParams CreateParams
     {
         get
