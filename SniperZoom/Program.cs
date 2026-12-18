@@ -39,7 +39,7 @@ internal sealed class ZoomController : IDisposable
         _mouseHook = new LowLevelMouseHook(OnMouseButton);
         _hotKeys = new HotKeyWindow();
         _hotKeys.HotKeyPressed += OnHotKey;
-        _refreshTimer = new System.Windows.Forms.Timer { Interval = 80 };
+        _refreshTimer = new System.Windows.Forms.Timer { Interval = 33 };
         _refreshTimer.Tick += (_, _) => UpdateMagnifier();
     }
 
@@ -117,7 +117,7 @@ internal sealed class ZoomController : IDisposable
 
 }
 
-internal sealed class ZoomOverlay : Form
+internal sealed class LegacyZoomOverlay : Form
 {
     private const int WS_EX_TRANSPARENT = 0x20;
     private const int WS_EX_TOOLWINDOW = 0x80;
