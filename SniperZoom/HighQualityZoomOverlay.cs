@@ -13,9 +13,8 @@ internal sealed class ZoomOverlay : Form
     private Bitmap? _capture;
     private readonly object _frameLock = new();
     private readonly object _renderLock = new();
-    private byte[] _sharpenSource = Array.Empty<byte>();
-    private byte[] _sharpenDestination = Array.Empty<byte>();
     private byte[] _thermalPixels = Array.Empty<byte>();
+    private int _paintPending;
     private volatile bool _thermalEnabled;
     private volatile bool _isVisible;
     private volatile bool _disposed;
@@ -156,12 +155,13 @@ internal sealed class ZoomOverlay : Form
 
             using (var outputGraphics = Graphics.FromImage(_workingFrame))
             {
-                outputGraphics.CompositingQuality = CompositingQuality.HighQuality;
-                outputGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                outputGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                outputGraphics.SmoothingMode = SmoothingMode.HighQuality;
+                // Bicubic keeps edges more defined than the softer high-quality bicubic
+                // filter while avoiding nearest-neighbour pixel blocks.
+                outputGraphics.CompositingQuality = CompositingQuality.HighSpeed;
+                outputGraphics.InterpolationMode = InterpolationMode.Bicubic;
+                outputGraphics.PixelOffsetMode = PixelOffsetMode.Half;
+                outputGraphics.SmoothingMode = SmoothingMode.None;
                 outputGraphics.DrawImage(_capture, new Rectangle(0, 0, diameter, diameter));
-                ApplySharpening(_workingFrame);
                 if (_thermalEnabled) ApplyThermal(_workingFrame);
             }
 
@@ -174,10 +174,20 @@ internal sealed class ZoomOverlay : Form
         }
 
         // Never paint directly from the worker thread.
-        if (!_disposed && IsHandleCreated && !IsDisposed)
+        // Coalesce UI invalidations: never let slow painting accumulate a queue of
+        // stale frames while the mouse is moving.
+        if (!_disposed && IsHandleCreated && !IsDisposed &&
+            Interlocked.Exchange(ref _paintPending, 1) == 0)
         {
-            try { BeginInvoke((Action)Invalidate); }
-            catch (InvalidOperationException) { }
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    Interlocked.Exchange(ref _paintPending, 0);
+                    if (!_disposed && !IsDisposed) Invalidate();
+                }));
+            }
+            catch (InvalidOperationException) { Interlocked.Exchange(ref _paintPending, 0); }
         }
     }
 
@@ -209,41 +219,7 @@ internal sealed class ZoomOverlay : Form
     }
 
 
-    // Mild unsharp mask after scaling counters the softness introduced by interpolation.
-    // It improves edge contrast but cannot recreate detail absent from the source pixels.
-    private void ApplySharpening(Bitmap bitmap)
-    {
-        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
-        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-        try
-        {
-            int stride = data.Stride;
-            int length = Math.Abs(stride) * bitmap.Height;
-            if (_sharpenSource.Length != length) _sharpenSource = new byte[length];
-            if (_sharpenDestination.Length != length) _sharpenDestination = new byte[length];
-            byte[] src = _sharpenSource;
-            byte[] dst = _sharpenDestination;
-            Marshal.Copy(data.Scan0, src, 0, length);
-            Buffer.BlockCopy(src, 0, dst, 0, length);
-            for (int y = 1; y < bitmap.Height - 1; y++)
-            for (int x = 1; x < bitmap.Width - 1; x++)
-            {
-                int i = y * stride + x * 4;
-                for (int ch = 0; ch < 3; ch++)
-                {
-                    int blur = (src[i - stride - 4 + ch] + src[i - stride + ch] + src[i - stride + 4 + ch] +
-                                src[i - 4 + ch] + src[i + ch] + src[i + 4 + ch] +
-                                src[i + stride - 4 + ch] + src[i + stride + ch] + src[i + stride + 4 + ch]) / 9;
-                    int value = src[i + ch] + (int)((src[i + ch] - blur) * 0.85);
-                    dst[i + ch] = (byte)Math.Clamp(value, 0, 255);
-                }
-            }
-            Marshal.Copy(dst, 0, data.Scan0, length);
-        }
-        finally { bitmap.UnlockBits(data); }
-    }
-
-    private void ApplyThermal(Bitmap bitmap)
+remove sharpen algorithm    private void ApplyThermal(Bitmap bitmap)
     {
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
@@ -319,8 +295,6 @@ internal sealed class ZoomOverlay : Form
                 }
                 _capture?.Dispose();
                 _capture = null;
-                _sharpenSource = Array.Empty<byte>();
-                _sharpenDestination = Array.Empty<byte>();
                 _thermalPixels = Array.Empty<byte>();
             }
         }
