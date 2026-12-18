@@ -63,7 +63,6 @@ internal sealed class ZoomOverlay : Form
             // A layered parent breaks the native Magnifier child on some Windows
             // compositor paths. Keep it non-layered and clip child drawing correctly.
             cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-            cp.Style |= WS_CLIPCHILDREN;
             return cp;
         }
     }
