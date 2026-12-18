@@ -205,7 +205,7 @@ internal sealed class ZoomOverlay : Form
             Right = cursor.X + width / 2,
             Bottom = cursor.Y + height / 2
         };
-        var transform = new Native.MAGTRANSFORM();
+        var transform = new Native.MAGTRANSFORM { v = new float[9] };
         transform.v[0] = zoom;
         transform.v[4] = zoom;
         transform.v[8] = 1;
