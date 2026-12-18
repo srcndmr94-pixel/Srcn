@@ -11,7 +11,13 @@ internal sealed class ZoomOverlay : Form
     private Bitmap? _frame;
     private Bitmap? _capture;
     private readonly object _frameLock = new();
-    private bool _thermalEnabled;
+    private byte[] _sharpenSource = Array.Empty<byte>();
+    private byte[] _sharpenDestination = Array.Empty<byte>();
+    private byte[] _thermalPixels = Array.Empty<byte>();
+    private volatile bool _thermalEnabled;
+    private volatile bool _isVisible;
+    private volatile bool _disposed;
+    private int _lensSize = 300;
 
     public void ToggleThermal()
     {
@@ -73,11 +79,13 @@ internal sealed class ZoomOverlay : Form
         var scale = Math.Clamp(area.Height / 1080.0, 1.0, 1.20);
         var diameter = Math.Min((int)Math.Round(300 * scale), Math.Min(area.Width, area.Height) - 32);
         diameter = Math.Max(240, diameter);
+        _lensSize = diameter;
         Size = new Size(diameter, diameter);
         UpdateCircularRegion();
         Location = new Point(area.Left + (area.Width - Width) / 2,
                              area.Top + (area.Height - Height) / 2);
         Show();
+        _isVisible = true;
         SetLayeredWindowAttributes(Handle, 0, 255, 0x00000002); // fully opaque, click-through
         SetWindowPos(Handle, new IntPtr(-1), Left, Top, Width, Height, 0x0010 | 0x0040);
         if (!_cursorHidden)
@@ -91,6 +99,7 @@ internal sealed class ZoomOverlay : Form
 
     public void HideOverlay()
     {
+        _isVisible = false;
         if (Visible) Hide();
         RestoreCursor();
     }
@@ -104,27 +113,30 @@ internal sealed class ZoomOverlay : Form
 
     public void UpdateView(Point cursor, int zoom)
     {
-        if (!Visible) return;
+        if (!_isVisible || _disposed) return;
 
         var bounds = Screen.FromPoint(cursor).Bounds;
-        var diameter = Math.Min(Width, Height);
-        var sourceSize = Math.Max(1, diameter / zoom);
+        var diameter = _lensSize;
+        var sourceSize = Math.Max(1, diameter / Math.Max(1, zoom));
+        sourceSize = Math.Min(sourceSize, Math.Min(bounds.Width, bounds.Height));
         var left = Math.Clamp(cursor.X - sourceSize / 2, bounds.Left, bounds.Right - sourceSize);
         var top = Math.Clamp(cursor.Y - sourceSize / 2, bounds.Top, bounds.Bottom - sourceSize);
         var captureRect = new Rectangle(left, top, sourceSize, sourceSize);
 
         lock (_frameLock)
         {
-            // Reuse both bitmaps; avoid per-frame allocations and expensive custom resampling.
+            if (_disposed || !_isVisible) return;
+
+            // Reuse bitmaps and pixel buffers across frames to avoid recurring allocations.
             if (_capture == null || _capture.Width != sourceSize || _capture.Height != sourceSize)
             {
                 _capture?.Dispose();
                 _capture = new Bitmap(sourceSize, sourceSize, PixelFormat.Format32bppArgb);
             }
-            if (_frame == null || _frame.Width != Width || _frame.Height != Height)
+            if (_frame == null || _frame.Width != diameter || _frame.Height != diameter)
             {
                 _frame?.Dispose();
-                _frame = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+                _frame = new Bitmap(diameter, diameter, PixelFormat.Format32bppArgb);
             }
 
             using (var captureGraphics = Graphics.FromImage(_capture))
@@ -137,13 +149,19 @@ internal sealed class ZoomOverlay : Form
                 outputGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 outputGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 outputGraphics.SmoothingMode = SmoothingMode.HighQuality;
-                outputGraphics.DrawImage(_capture, new Rectangle(0, 0, Width, Height));
+                outputGraphics.DrawImage(_capture, new Rectangle(0, 0, diameter, diameter));
                 ApplySharpening(_frame);
                 if (_thermalEnabled) ApplyThermal(_frame);
             }
-
         }
-        Invalidate();
+
+        // Never paint directly from the worker thread.
+        if (!_disposed && IsHandleCreated && !IsDisposed)
+        {
+            try { BeginInvoke((Action)Invalidate); }
+            catch (InvalidOperationException) { }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -176,7 +194,7 @@ internal sealed class ZoomOverlay : Form
 
     // Mild unsharp mask after scaling counters the softness introduced by interpolation.
     // It improves edge contrast but cannot recreate detail absent from the source pixels.
-    private static void ApplySharpening(Bitmap bitmap)
+    private void ApplySharpening(Bitmap bitmap)
     {
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
@@ -184,8 +202,10 @@ internal sealed class ZoomOverlay : Form
         {
             int stride = data.Stride;
             int length = Math.Abs(stride) * bitmap.Height;
-            byte[] src = new byte[length];
-            byte[] dst = new byte[length];
+            if (_sharpenSource.Length != length) _sharpenSource = new byte[length];
+            if (_sharpenDestination.Length != length) _sharpenDestination = new byte[length];
+            byte[] src = _sharpenSource;
+            byte[] dst = _sharpenDestination;
             Marshal.Copy(data.Scan0, src, 0, length);
             Buffer.BlockCopy(src, 0, dst, 0, length);
             for (int y = 1; y < bitmap.Height - 1; y++)
@@ -206,7 +226,7 @@ internal sealed class ZoomOverlay : Form
         finally { bitmap.UnlockBits(data); }
     }
 
-    private static void ApplyThermal(Bitmap bitmap)
+    private void ApplyThermal(Bitmap bitmap)
     {
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
@@ -214,7 +234,8 @@ internal sealed class ZoomOverlay : Form
         {
             int stride = data.Stride;
             int length = Math.Abs(stride) * bitmap.Height;
-            byte[] pixels = new byte[length];
+            if (_thermalPixels.Length != length) _thermalPixels = new byte[length];
+            byte[] pixels = _thermalPixels;
             Marshal.Copy(data.Scan0, pixels, 0, length);
             for (int y = 0; y < bitmap.Height; y++)
             {
@@ -268,12 +289,17 @@ internal sealed class ZoomOverlay : Form
         if (disposing)
         {
             RestoreCursor();
+            _isVisible = false;
             lock (_frameLock)
             {
+                _disposed = true;
                 _frame?.Dispose();
                 _frame = null;
                 _capture?.Dispose();
                 _capture = null;
+                _sharpenSource = Array.Empty<byte>();
+                _sharpenDestination = Array.Empty<byte>();
+                _thermalPixels = Array.Empty<byte>();
             }
         }
         base.Dispose(disposing);
