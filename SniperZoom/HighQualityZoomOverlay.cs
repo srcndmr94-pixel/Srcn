@@ -17,6 +17,8 @@ internal sealed class ZoomOverlay : Form
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.Black;
+        // Base size is tuned for 1920x1080. Scale proportionally on 1440p/2K
+        // and larger displays while keeping the 3:2 magnifier aspect ratio.
         Size = new Size(420, 280);
         DoubleBuffered = true;
     }
@@ -43,6 +45,19 @@ internal sealed class ZoomOverlay : Form
     public void ShowOverlay()
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+
+        // 1080p => 420x280; 1440p (typical 2K) => 560x373.
+        // Clamp scaling for smaller laptops and very large displays.
+        var scale = Math.Clamp(area.Height / 1080.0, 0.85, 1.60);
+        var targetWidth = Math.Min((int)Math.Round(420 * scale), area.Width - 32);
+        var targetHeight = (int)Math.Round(targetWidth * 2.0 / 3.0);
+        if (targetHeight > area.Height - 32)
+        {
+            targetHeight = area.Height - 32;
+            targetWidth = (int)Math.Round(targetHeight * 1.5);
+        }
+
+        Size = new Size(Math.Max(240, targetWidth), Math.Max(160, targetHeight));
         Location = new Point(area.Left + (area.Width - Width) / 2,
                              area.Top + (area.Height - Height) / 2);
         Show();
