@@ -62,8 +62,8 @@ internal sealed class ZoomOverlay : Form
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
 
-        // Smaller circular lens reduces capture and drawing cost: 1080p=300px, 2K=400px.
-        var scale = Math.Clamp(area.Height / 1080.0, 0.85, 1.33);
+        // Smaller circular lens reduces capture and drawing cost: 1080p=300px, 1440p/2K=360px.
+        var scale = Math.Clamp(area.Height / 1080.0, 1.0, 1.20);
         var diameter = Math.Min((int)Math.Round(300 * scale), Math.Min(area.Width, area.Height) - 32);
         diameter = Math.Max(240, diameter);
         Size = new Size(diameter, diameter);
