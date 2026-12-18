@@ -33,7 +33,7 @@ internal sealed class MainForm : Form
             ForeColor = Color.White, AutoSize = true, Location = new Point(25, 13)
         });
         header.Controls.Add(new Label {
-            Text = "OYUN DIŞI EKRAN BÜYÜTECİ", ForeColor = Color.FromArgb(145, 160, 178),
+            Text = "LANCZOS-3 GÖRÜNTÜ ÖLÇEKLEME · OYUN DIŞI BÜYÜTEÇ", ForeColor = Color.FromArgb(145, 160, 178),
             AutoSize = true, Location = new Point(29, 58)
         });
         Controls.Add(header);
@@ -86,7 +86,7 @@ internal sealed class MainForm : Form
         _hint.Location = new Point(28, 357);
         _hint.Size = new Size(585, 90);
         _hint.ForeColor = Color.FromArgb(155, 169, 186);
-        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat       F9  Zoom seviyesini değiştir\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nPencereyi kapatmak programdan tamamen çıkar.";
+        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat       F9  Zoom seviyesini değiştir\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nGörüntü: Lanczos-3 ölçekleme + hafif kenar keskinleştirme.\nPencereyi kapatmak programdan tamamen çıkar.";
         Controls.Add(_hint);
 
         _uiTimer.Tick += (_, _) => RefreshStatus();
