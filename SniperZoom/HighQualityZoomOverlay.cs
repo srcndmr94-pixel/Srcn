@@ -7,21 +7,7 @@ namespace SniperZoom;
 // High-quality external magnifier renderer. It never injects into or modifies the game.
 internal sealed class ZoomOverlay : Form
 {
-    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
-    private const int WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000;
-    private const int WS_CLIPSIBLINGS = 0x04000000, WS_CLIPCHILDREN = 0x02000000;
     private const int WS_EX_TRANSPARENT = 0x00000020, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000;
-    private IntPtr _magnifier;
-    private bool _magInitialized;
-    private ReticleOverlay? _reticle;
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MagTransform
-    {
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 9)]
-        public float[] Values;
-    }
     private Bitmap? _frame;
     private Bitmap? _workingFrame;
     private Bitmap? _capture;
@@ -37,13 +23,6 @@ internal sealed class ZoomOverlay : Form
     public void ToggleThermal()
     {
         _thermalEnabled = !_thermalEnabled;
-        // The native magnifier and software thermal renderer must never overlap.
-        if (_magnifier != IntPtr.Zero) ShowWindow(_magnifier, _thermalEnabled ? 0 : 5);
-        if (_reticle != null)
-        {
-            if (_thermalEnabled) _reticle.Hide();
-            else if (_isVisible) { _reticle.Bounds = Bounds; _reticle.Show(); _reticle.BringToFront(); }
-        }
         Invalidate();
     }
 
@@ -92,22 +71,8 @@ internal sealed class ZoomOverlay : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Windows Magnification control uses the desktop compositor instead of
-        // repeatedly copying a tiny bitmap and stretching it in GDI+.
-        _magInitialized = MagInitialize();
-        if (_magInitialized)
-        {
-            _magnifier = CreateWindowEx(0, "Magnifier", null,
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-                0, 0, ClientSize.Width, ClientSize.Height, Handle, IntPtr.Zero,
-                GetModuleHandle(null), IntPtr.Zero);
-            if (_magnifier == IntPtr.Zero)
-            {
-                MagUninitialize();
-                _magInitialized = false;
-            }
-        }
-        SetWindowDisplayAffinity(Handle, WDA_EXCLUDEFROMCAPTURE);
+        // Use the tested software capture path. The native Magnifier child was
+        // producing a blank white surface on this compositor/window combination.
     }
 
     public void ShowOverlay()
@@ -126,14 +91,6 @@ internal sealed class ZoomOverlay : Form
                              area.Top + (area.Height - Height) / 2);
         Show();
         _isVisible = true;
-        if (_magnifier != IntPtr.Zero)
-        {
-            _reticle ??= new ReticleOverlay();
-            _reticle.Bounds = Bounds;
-            _reticle.Show();
-            _reticle.BringToFront();
-        }
-        SetLayeredWindowAttributes(Handle, 0, 255, 0x00000002); // fully opaque, click-through
         SetWindowPos(Handle, new IntPtr(-1), Left, Top, Width, Height, 0x0010 | 0x0040);
         if (!_cursorHidden)
         {
@@ -147,7 +104,6 @@ internal sealed class ZoomOverlay : Form
     public void HideOverlay()
     {
         _isVisible = false;
-        _reticle?.Hide();
         if (Visible) Hide();
         RestoreCursor();
     }
@@ -170,24 +126,6 @@ internal sealed class ZoomOverlay : Form
         var left = Math.Clamp(cursor.X - sourceSize / 2, bounds.Left, bounds.Right - sourceSize);
         var top = Math.Clamp(cursor.Y - sourceSize / 2, bounds.Top, bounds.Bottom - sourceSize);
         var captureRect = new Rectangle(left, top, sourceSize, sourceSize);
-
-        // Default view: compositor-backed Windows magnifier. Software rendering
-        // remains available for thermal false-colour mode.
-        if (!_thermalEnabled && _magnifier != IntPtr.Zero)
-        {
-            var source = new NativeRect { Left = left, Top = top,
-                Right = left + sourceSize, Bottom = top + sourceSize };
-            var transform = new MagTransform { Values = new float[9] };
-            transform.Values[0] = zoom;
-            transform.Values[4] = zoom;
-            transform.Values[8] = 1f;
-            // Set the source crop and transform together; check both native calls
-            // so a failed update never silently leaves an unzoomed desktop view.
-            if (!MagSetWindowSource(_magnifier, source) ||
-                !MagSetWindowTransform(_magnifier, ref transform))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            return;
-        }
 
         lock (_renderLock)
         {
@@ -322,12 +260,6 @@ internal sealed class ZoomOverlay : Form
     {
         base.OnSizeChanged(e);
         UpdateCircularRegion();
-        if (_magnifier != IntPtr.Zero)
-        {
-            SetWindowPos(_magnifier, IntPtr.Zero, 0, 0, ClientSize.Width,
-                ClientSize.Height, 0x0004 | 0x0010);
-            if (_reticle != null) _reticle.Bounds = Bounds;
-        }
     }
 
     private void UpdateCircularRegion()
@@ -354,19 +286,6 @@ internal sealed class ZoomOverlay : Form
         {
             RestoreCursor();
             _isVisible = false;
-            _reticle?.Close();
-            _reticle?.Dispose();
-            _reticle = null;
-            if (_magnifier != IntPtr.Zero)
-            {
-                DestroyWindow(_magnifier);
-                _magnifier = IntPtr.Zero;
-            }
-            if (_magInitialized)
-            {
-                MagUninitialize();
-                _magInitialized = false;
-            }
             lock (_renderLock)
             {
                 _disposed = true;
@@ -385,89 +304,9 @@ internal sealed class ZoomOverlay : Form
         base.Dispose(disposing);
     }
 
-    [DllImport("Magnification.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MagInitialize();
-    [DllImport("Magnification.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MagUninitialize();
-    [DllImport("Magnification.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MagSetWindowSource(IntPtr hwnd, NativeRect source);
-    [DllImport("Magnification.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MagSetWindowTransform(IntPtr hwnd, ref MagTransform transform);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateWindowEx(int exStyle, string className, string? windowName,
-        int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu,
-        IntPtr instance, IntPtr param);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? moduleName);
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyWindow(IntPtr hwnd);
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ShowWindow(IntPtr hwnd, int command);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y,
         int width, int height, uint flags);
 }
 
 
-
-internal sealed class ReticleOverlay : Form
-{
-    private const int WM_NCHITTEST = 0x0084;
-    public ReticleOverlay()
-    {
-        FormBorderStyle = FormBorderStyle.None;
-        ShowInTaskbar = false;
-        TopMost = true;
-        StartPosition = FormStartPosition.Manual;
-        BackColor = Color.Magenta;
-        TransparencyKey = Color.Magenta;
-        DoubleBuffered = true;
-    }
-    protected override bool ShowWithoutActivation => true;
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ExStyle |= 0x20 | 0x80 | 0x08000000;
-            return cp;
-        }
-    }
-    protected override void WndProc(ref Message m)
-    {
-        if (m.Msg == WM_NCHITTEST) { m.Result = new IntPtr(-1); return; }
-        base.WndProc(ref m);
-    }
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        float cx = Width / 2f, cy = Height / 2f;
-        float arm = Math.Clamp(Math.Min(Width, Height) * 0.045f, 10f, 22f);
-        float gap = Math.Clamp(arm * 0.38f, 4f, 8f);
-        using var outline = new Pen(Color.FromArgb(210, 0, 0, 0), 3.2f);
-        using var reticle = new Pen(Color.FromArgb(245, 255, 255, 255), 1.35f);
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        Draw(e.Graphics, outline, cx, cy, arm, gap);
-        Draw(e.Graphics, reticle, cx, cy, arm, gap);
-        using var border = new Pen(Color.FromArgb(235, 92, 184, 255), 3);
-        e.Graphics.DrawEllipse(border, 2, 2, Width - 5, Height - 5);
-    }
-    private static void Draw(Graphics g, Pen p, float x, float y, float arm, float gap)
-    {
-        g.DrawLine(p, x-arm, y, x-gap, y); g.DrawLine(p, x+gap, y, x+arm, y);
-        g.DrawLine(p, x, y-arm, x, y-gap); g.DrawLine(p, x, y+gap, x, y+arm);
-    }
-}
