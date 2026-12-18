@@ -29,6 +29,8 @@ internal sealed class ZoomOverlay : Form
     public void ToggleThermal()
     {
         _thermalEnabled = !_thermalEnabled;
+        // The native magnifier and software thermal renderer must never overlap.
+        if (_magnifier != IntPtr.Zero) ShowWindow(_magnifier, _thermalEnabled ? 0 : 5);
         Invalidate();
     }
 
@@ -364,6 +366,9 @@ internal sealed class ZoomOverlay : Form
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyWindow(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
