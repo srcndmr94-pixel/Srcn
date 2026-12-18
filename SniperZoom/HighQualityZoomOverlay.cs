@@ -12,6 +12,7 @@ internal sealed class ZoomOverlay : Form
     private const int WS_CLIPSIBLINGS = 0x04000000, WS_CLIPCHILDREN = 0x02000000;
     private IntPtr _magnifier;
     private bool _magInitialized;
+    private ReticleOverlay? _reticle;
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }
     private Bitmap? _frame;
@@ -110,6 +111,13 @@ internal sealed class ZoomOverlay : Form
                              area.Top + (area.Height - Height) / 2);
         Show();
         _isVisible = true;
+        if (_magnifier != IntPtr.Zero)
+        {
+            _reticle ??= new ReticleOverlay();
+            _reticle.Bounds = Bounds;
+            _reticle.Show();
+            _reticle.BringToFront();
+        }
         SetLayeredWindowAttributes(Handle, 0, 255, 0x00000002); // fully opaque, click-through
         SetWindowPos(Handle, new IntPtr(-1), Left, Top, Width, Height, 0x0010 | 0x0040);
         if (!_cursorHidden)
@@ -124,6 +132,7 @@ internal sealed class ZoomOverlay : Form
     public void HideOverlay()
     {
         _isVisible = false;
+        _reticle?.Hide();
         if (Visible) Hide();
         RestoreCursor();
     }
@@ -291,8 +300,11 @@ internal sealed class ZoomOverlay : Form
         base.OnSizeChanged(e);
         UpdateCircularRegion();
         if (_magnifier != IntPtr.Zero)
+        {
             SetWindowPos(_magnifier, IntPtr.Zero, 0, 0, ClientSize.Width,
                 ClientSize.Height, 0x0004 | 0x0010);
+            if (_reticle != null) _reticle.Bounds = Bounds;
+        }
     }
 
     private void UpdateCircularRegion()
@@ -319,6 +331,9 @@ internal sealed class ZoomOverlay : Form
         {
             RestoreCursor();
             _isVisible = false;
+            _reticle?.Close();
+            _reticle?.Dispose();
+            _reticle = null;
             if (_magnifier != IntPtr.Zero)
             {
                 DestroyWindow(_magnifier);
@@ -381,3 +396,52 @@ internal sealed class ZoomOverlay : Form
         int width, int height, uint flags);
 }
 
+
+
+internal sealed class ReticleOverlay : Form
+{
+    private const int WM_NCHITTEST = 0x0084;
+    public ReticleOverlay()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+        BackColor = Color.Magenta;
+        TransparencyKey = Color.Magenta;
+        DoubleBuffered = true;
+    }
+    protected override bool ShowWithoutActivation => true;
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= 0x20 | 0x80 | 0x08000000;
+            return cp;
+        }
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_NCHITTEST) { m.Result = new IntPtr(-1); return; }
+        base.WndProc(ref m);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        float cx = Width / 2f, cy = Height / 2f;
+        float arm = Math.Clamp(Math.Min(Width, Height) * 0.045f, 10f, 22f);
+        float gap = Math.Clamp(arm * 0.38f, 4f, 8f);
+        using var outline = new Pen(Color.FromArgb(210, 0, 0, 0), 3.2f);
+        using var reticle = new Pen(Color.FromArgb(245, 255, 255, 255), 1.35f);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Draw(e.Graphics, outline, cx, cy, arm, gap);
+        Draw(e.Graphics, reticle, cx, cy, arm, gap);
+        using var border = new Pen(Color.FromArgb(235, 92, 184, 255), 3);
+        e.Graphics.DrawEllipse(border, 2, 2, Width - 5, Height - 5);
+    }
+    private static void Draw(Graphics g, Pen p, float x, float y, float arm, float gap)
+    {
+        g.DrawLine(p, x-arm, y, x-gap, y); g.DrawLine(p, x+gap, y, x+arm, y);
+        g.DrawLine(p, x, y-arm, x, y-gap); g.DrawLine(p, x, y+gap, x, y+arm);
+    }
+}
