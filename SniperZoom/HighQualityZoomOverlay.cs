@@ -8,6 +8,7 @@ namespace SniperZoom;
 internal sealed class ZoomOverlay : Form
 {
     private const int WS_EX_TRANSPARENT = 0x00000020, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
     private Bitmap? _frame;
     private Bitmap? _workingFrame;
     private Bitmap? _capture;
@@ -78,10 +79,9 @@ internal sealed class ZoomOverlay : Form
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
 
-        // A larger lens gives the eye more displayed pixels. At 8x, a 300px
-        // lens only has ~37 source pixels; 45% of screen height is a better
-        // practical viewport on 1080p/1440p displays.
-        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.45), 480, 720);
+        // A larger lens increases the number of real desktop pixels available
+        // to the 8x crop. Keep it large enough to avoid a tiny 60px source patch.
+        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.68), 680, 980);
         diameter = Math.Min(diameter, Math.Min(area.Width, area.Height) - 32);
         _lensSize = diameter;
         Size = new Size(diameter, diameter);
@@ -90,6 +90,9 @@ internal sealed class ZoomOverlay : Form
                              area.Top + (area.Height - Height) / 2);
         Show();
         _isVisible = true;
+        // Keep this overlay out of desktop capture so the next frame cannot
+        // capture the previous magnified frame and recursively blur itself.
+        SetWindowDisplayAffinity(Handle, WDA_EXCLUDEFROMCAPTURE);
         SetWindowPos(Handle, new IntPtr(-1), Left, Top, Width, Height, 0x0010 | 0x0040);
         if (!_cursorHidden)
         {
@@ -157,11 +160,12 @@ internal sealed class ZoomOverlay : Form
 
             using (var outputGraphics = Graphics.FromImage(_workingFrame))
             {
-                // Bicubic keeps edges more defined than the softer high-quality bicubic
-                // filter while avoiding nearest-neighbour pixel blocks.
+                // Use the high-quality resampler rather than the faster, softer
+                // Bicubic path. This cannot invent missing detail, but avoids
+                // throwing away additional edge information during enlargement.
                 outputGraphics.CompositingQuality = CompositingQuality.HighSpeed;
-                outputGraphics.InterpolationMode = InterpolationMode.Bicubic;
-                outputGraphics.PixelOffsetMode = PixelOffsetMode.Half;
+                outputGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                outputGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 outputGraphics.SmoothingMode = SmoothingMode.None;
                 outputGraphics.DrawImage(_capture, new Rectangle(0, 0, diameter, diameter));
                 if (_thermalEnabled) ApplyThermal(_workingFrame);
@@ -306,6 +310,10 @@ internal sealed class ZoomOverlay : Form
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y,
         int width, int height, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
 }
 
 
