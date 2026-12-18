@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 
 namespace SniperZoom;
 
@@ -30,6 +31,10 @@ internal sealed class ZoomController : IDisposable
     private int _levelIndex = 0;
     private bool _enabled;
     private bool _disposed;
+    private double _averageUpdateMs = 8.0;
+    private long _lastUpdateTimestamp;
+    private double _averageFrameIntervalMs = 16.0;
+    public double CaptureFps => 1000.0 / Math.Max(1.0, _averageFrameIntervalMs);
     private NotifyIcon? _tray;
     public bool IsEnabled => _enabled;
     public int CurrentZoom => _levels[_levelIndex];
@@ -39,7 +44,7 @@ internal sealed class ZoomController : IDisposable
         _mouseHook = new LowLevelMouseHook(OnMouseButton);
         _hotKeys = new HotKeyWindow();
         _hotKeys.HotKeyPressed += OnHotKey;
-        _refreshTimer = new System.Windows.Forms.Timer { Interval = 4 };
+        _refreshTimer = new System.Windows.Forms.Timer { Interval = 8 };
         _refreshTimer.Tick += (_, _) => UpdateMagnifier();
     }
 
@@ -99,8 +104,23 @@ internal sealed class ZoomController : IDisposable
     private void UpdateMagnifier()
     {
         if (!_enabled) return;
+        long started = Stopwatch.GetTimestamp();
+        long now = started;
+        if (_lastUpdateTimestamp != 0)
+        {
+            double intervalMs = (now - _lastUpdateTimestamp) * 1000.0 / Stopwatch.Frequency;
+            _averageFrameIntervalMs = _averageFrameIntervalMs * 0.80 + intervalMs * 0.20;
+        }
+        _lastUpdateTimestamp = now;
+
         var cursor = Cursor.Position;
         _overlay.UpdateView(cursor, _levels[_levelIndex]);
+
+        double elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+        _averageUpdateMs = _averageUpdateMs * 0.80 + elapsedMs * 0.20;
+        // Pace the capture loop to the measured cost so the magnifier does not
+        // continuously overload a slower PC. This is capture FPS, not game FPS.
+        _refreshTimer.Interval = Math.Clamp((int)Math.Ceiling(_averageUpdateMs * 1.5), 8, 33);
     }
 
     public void Dispose()
