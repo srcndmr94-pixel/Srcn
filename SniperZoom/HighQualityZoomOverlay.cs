@@ -160,7 +160,6 @@ internal sealed class ZoomOverlay : Form
         {
             try { BeginInvoke((Action)Invalidate); }
             catch (InvalidOperationException) { }
-            catch (ObjectDisposedException) { }
         }
     }
 
