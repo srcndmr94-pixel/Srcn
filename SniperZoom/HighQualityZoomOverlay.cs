@@ -219,7 +219,7 @@ internal sealed class ZoomOverlay : Form
     }
 
 
-remove sharpen algorithm    private void ApplyThermal(Bitmap bitmap)
+    private void ApplyThermal(Bitmap bitmap)
     {
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
