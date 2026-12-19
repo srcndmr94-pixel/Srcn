@@ -6,6 +6,7 @@ internal sealed class MainForm : Form
     private readonly Label _status = new();
     private readonly Label _hint = new();
     private readonly ComboBox _zoom = new();
+    private readonly ComboBox _quality = new();
     private readonly Button _toggle = new();
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 150 };
     private bool _updating;
@@ -16,6 +17,10 @@ internal sealed class MainForm : Form
     {
         _controller = controller;
         Current = this;
+
+        // Ekran ölçeklemesinde (%125, %150...) pencerenin bozulmaması için.
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
 
         Text = "Sniper Zoom";
         StartPosition = FormStartPosition.CenterScreen;
@@ -68,6 +73,22 @@ internal sealed class MainForm : Form
         };
         panel.Controls.Add(_zoom);
 
+        panel.Controls.Add(new Label {
+            Text = "GÖRÜNTÜ KALİTESİ  (F2)", Location = new Point(315, 70),
+            AutoSize = true, ForeColor = Color.FromArgb(180, 194, 210),
+            Font = new Font(Font, FontStyle.Bold)
+        });
+        _quality.DropDownStyle = ComboBoxStyle.DropDownList;
+        _quality.Items.AddRange(new object[] { "Net  ·  Lanczos", "Yumuşak  ·  Bikübik", "Piksel  ·  Keskin kare" });
+        _quality.Location = new Point(315, 100);
+        _quality.Size = new Size(250, 36);
+        _quality.BackColor = Color.FromArgb(39, 49, 63);
+        _quality.ForeColor = Color.White;
+        _quality.SelectedIndexChanged += (_, _) => {
+            if (!_updating && _quality.SelectedIndex >= 0) _controller.SetQualityFromUi(_quality.SelectedIndex);
+        };
+        panel.Controls.Add(_quality);
+
         _toggle.Text = "BÜYÜTEÇİ BAŞLAT";
         _toggle.Location = new Point(27, 155);
         _toggle.Size = new Size(538, 48);
@@ -91,7 +112,7 @@ internal sealed class MainForm : Form
         _hint.Location = new Point(28, 357);
         _hint.Size = new Size(585, 90);
         _hint.ForeColor = Color.FromArgb(155, 169, 186);
-        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat       F9  Zoom seviyesini değiştir       F1  Termal görüş\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nFPS değeri büyütecin yakalama hızıdır; oyunun gerçek FPS değeri değildir.\nTermal görünüm sahte renk filtresidir; gerçek ısı ölçümü yapmaz.\nPencereyi kapatmak programdan tamamen çıkar.";
+        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat     F9  Zoom seviyesi     F2  Görüntü kalitesi     F1  Termal görüş\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nFPS değeri büyütecin yakalama hızıdır; oyunun gerçek FPS değeri değildir.\nTermal görünüm sahte renk filtresidir; gerçek ısı ölçümü yapmaz.\nPencereyi kapatmak programdan tamamen çıkar.";
         Controls.Add(_hint);
 
         _uiTimer.Tick += (_, _) => RefreshStatus();
@@ -116,6 +137,7 @@ internal sealed class MainForm : Form
         _toggle.Text = active ? "BÜYÜTEÇİ KAPAT" : "BÜYÜTEÇİ BAŞLAT";
         _toggle.BackColor = active ? Color.FromArgb(185, 75, 68) : Color.FromArgb(30, 158, 111);
         _zoom.SelectedIndex = Array.IndexOf(new[] { 2, 4, 6, 8 }, _controller.CurrentZoom);
+        if (_quality.SelectedIndex != _controller.QualityIndex) _quality.SelectedIndex = _controller.QualityIndex;
         _updating = false;
     }
 
