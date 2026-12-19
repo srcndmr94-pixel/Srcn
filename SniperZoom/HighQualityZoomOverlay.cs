@@ -47,7 +47,7 @@ internal sealed class ZoomOverlay : Form
     public int ThermalMode => _thermalMode;
     public void SetLensSize(int size)
     {
-        int bounded = (int)Math.Round(Math.Clamp(size, 160, 640) / 16.0) * 16;
+        int bounded = (int)Math.Round(Math.Clamp(size, 160, 1000) / 16.0) * 16;
         _lensSize = bounded;
         if (IsHandleCreated && _isVisible)
         {
@@ -59,7 +59,7 @@ internal sealed class ZoomOverlay : Form
         }
     }
     public void SetSdrToneMap(bool enabled) => _sdrToneMapEnabled = enabled;
-    public void SetThermalMode(int mode) => _thermalMode = Math.Clamp(mode, 0, 1);
+    public void SetThermalMode(int mode) => _thermalMode = Math.Clamp(mode, 0, 5);
 
     public void ToggleThermal()
     {
@@ -127,7 +127,7 @@ internal sealed class ZoomOverlay : Form
         // Lens çapı 24'ün katıdır: 2x/4x/6x/8x için kaynak alan TAM sayı olur. Aksi halde
         // (ör. 260/6 = 43,3) her kaynak piksel farklı genişlikte çizilir ve görüntü "bozuk piksel" olur.
         // Çap, ekran ölçeklemesine (DPI) göre büyür; böylece 4K / %150 ekranda lens minicik kalmaz.
-        var diameter = Math.Clamp(_lensSize, 160, Math.Min(640, Math.Min(area.Width, area.Height) - 32));
+        var diameter = Math.Clamp(_lensSize, 160, Math.Min(1000, Math.Min(area.Width, area.Height) - 32));
         _lensSize = diameter;
         Size = new Size(diameter, diameter);
         UpdateCircularRegion();
@@ -434,7 +434,6 @@ internal sealed class ZoomOverlay : Form
     {
         graphics.DrawLine(pen, cx - arm, cy, cx - gap, cy);
         graphics.DrawLine(pen, cx + gap, cy, cx + arm, cy);
-        graphics.DrawLine(pen, cx, cy - arm, cx, cy - gap);
         graphics.DrawLine(pen, cx, cy + gap, cx, cy + arm);
     }
 
