@@ -60,6 +60,7 @@ internal sealed class ZoomController : IDisposable
         menu.Items.Add("Yakınlaştırmayı aç/kapat (F8)", null, (_, _) => Toggle());
         menu.Items.Add("Büyütmeyi değiştir (F9)", null, (_, _) => CycleZoom());
         menu.Items.Add("Termal görüş (F1)", null, (_, _) => _overlay.ToggleThermal());
+        menu.Items.Add("Görüntü kalitesini değiştir (F2)", null, (_, _) => CycleQualityFromUi());
         menu.Items.Add("Çıkış", null, (_, _) => Application.Exit());
         _tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "Sniper Zoom", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => MainForm.Current?.ShowFromTray();
@@ -71,6 +72,7 @@ internal sealed class ZoomController : IDisposable
         if (id == 1) Toggle();
         if (id == 2) CycleZoom();
         if (id == 3) _overlay.ToggleThermal();
+        if (id == 4) CycleQualityFromUi();
     }
 
     private void OnMouseButton(MouseButtons button)
@@ -100,6 +102,9 @@ internal sealed class ZoomController : IDisposable
 
     public void SetZoom(int zoom) { var i = Array.IndexOf(_levels, zoom); SetLevel(i >= 0 ? i : 0); }
     public void ToggleFromUi() => Toggle();
+    public int QualityIndex => (int)_overlay.Quality;
+    public void SetQualityFromUi(int index) => _overlay.SetQuality((ScaleMode)Math.Clamp(index, 0, 2));
+    public void CycleQualityFromUi() => _overlay.CycleQuality();
     public void CycleFromUi() => CycleZoom();
 
     private void SetLevel(int index)
@@ -278,6 +283,7 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
         Native.RegisterHotKey(Handle, 1, 0, (int)Keys.F8);
         Native.RegisterHotKey(Handle, 2, 0, (int)Keys.F9);
         Native.RegisterHotKey(Handle, 3, 0, (int)Keys.F1);
+        Native.RegisterHotKey(Handle, 4, 0, (int)Keys.F2);
     }
     protected override void WndProc(ref Message m)
     {
@@ -289,6 +295,7 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
         Native.UnregisterHotKey(Handle, 1);
         Native.UnregisterHotKey(Handle, 2);
         Native.UnregisterHotKey(Handle, 3);
+        Native.UnregisterHotKey(Handle, 4);
         DestroyHandle();
     }
 }
