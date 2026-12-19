@@ -81,9 +81,16 @@ internal sealed class PresentMonTracker : IDisposable
             string[] fields = e.Data.Split(',');
             if (_intervalColumn < 0)
             {
+                int displayColumn = -1;
+                int presentColumn = -1;
                 for (int i = 0; i < fields.Length; i++)
-                    if (fields[i].Trim().Equals("MsBetweenPresents", StringComparison.OrdinalIgnoreCase))
-                    { _intervalColumn = i; break; }
+                {
+                    string name = fields[i].Trim();
+                    if (name.Equals("MsBetweenDisplayChange", StringComparison.OrdinalIgnoreCase)) displayColumn = i;
+                    if (name.Equals("MsBetweenPresents", StringComparison.OrdinalIgnoreCase)) presentColumn = i;
+                }
+                // Prefer frames actually displayed; fall back to app Present cadence if unavailable.
+                _intervalColumn = displayColumn >= 0 ? displayColumn : presentColumn;
                 return;
             }
             if (_intervalColumn >= fields.Length ||
