@@ -208,9 +208,11 @@ internal sealed class ZoomOverlay : Form
             }
 
             // GDI+ DrawImage yerine kendi büyütücümüz: kenar gölgesi yok, tam sayı oran, artı işaretiyle hizalı.
+            // Apply thermal color mapping to the small captured source BEFORE upscaling.
+            // This processes up to 64x fewer pixels at 8x zoom, avoiding the thermal-mode FPS hit.
+            if (_thermalEnabled) ApplyThermal(_capture);
             ScaleCapture(_capture, _workingFrame, sourceSize, diameter);
             if (_sdrToneMapEnabled) ApplySdrToneMap(_workingFrame);
-            if (_thermalEnabled) ApplyThermal(_workingFrame);
 
             lock (_frameLock)
             {
@@ -251,11 +253,6 @@ internal sealed class ZoomOverlay : Form
         float cx = Width / 2f;
         float cy = Height / 2f;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        for (int n = 4; n >= 1; n--)
-        {
-            using var rim = new Pen(Color.FromArgb(9 + n * 3, 210, 225, 245), n * 1.1f);
-            e.Graphics.DrawEllipse(rim, n, n, Width - n * 2, Height - n * 2);
-        }
         float arm = Math.Clamp(Math.Min(Width, Height) * 0.045f, 10f, 22f);
         float gap = Math.Clamp(arm * 0.38f, 4f, 8f);
         using (var outline = new Pen(Color.FromArgb(210, 0, 0, 0), 3.2f))
