@@ -127,10 +127,7 @@ internal sealed class ZoomOverlay : Form
         // Lens çapı 24'ün katıdır: 2x/4x/6x/8x için kaynak alan TAM sayı olur. Aksi halde
         // (ör. 260/6 = 43,3) her kaynak piksel farklı genişlikte çizilir ve görüntü "bozuk piksel" olur.
         // Çap, ekran ölçeklemesine (DPI) göre büyür; böylece 4K / %150 ekranda lens minicik kalmaz.
-        double dpiScale = Math.Max(1.0, DeviceDpi / 96.0);
-        var diameter = (int)Math.Round(Math.Clamp(area.Height * 0.22, 200 * dpiScale, 320 * dpiScale) / 24.0) * 24;
-        diameter = Math.Min(diameter, (Math.Min(area.Width, area.Height) - 32) / 24 * 24);
-        diameter = Math.Max(diameter, 96);
+        var diameter = Math.Clamp(_lensSize, 160, Math.Min(640, Math.Min(area.Width, area.Height) - 32));
         _lensSize = diameter;
         Size = new Size(diameter, diameter);
         UpdateCircularRegion();
