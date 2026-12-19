@@ -95,11 +95,11 @@ internal sealed class MainForm : Form
 
         _toggle.Text = "BÜYÜTEÇİ BAŞLAT";
         panel.Controls.Add(new Label {
-            Text = "DÜRBÜN DAİRESİ BOYUTU", Location = new Point(27, 153),
+            Text = "ZOOM DAİRESİ ÇAPI (160–1000 PX)", Location = new Point(27, 153),
             AutoSize = true, ForeColor = Color.FromArgb(180, 194, 210), Font = new Font(Font, FontStyle.Bold)
         });
-        _lensSize.Minimum = 160; _lensSize.Maximum = 640; _lensSize.TickFrequency = 32;
-        _lensSize.SmallChange = 16; _lensSize.LargeChange = 32;
+        _lensSize.Minimum = 160; _lensSize.Maximum = 1000; _lensSize.TickFrequency = 64;
+        _lensSize.SmallChange = 16; _lensSize.LargeChange = 64;
         _lensSize.Location = new Point(27, 178); _lensSize.Size = new Size(420, 42);
         _lensSize.ValueChanged += (_, _) => {
             if (!_updating) _controller.SetLensSize(_lensSize.Value);
@@ -110,14 +110,14 @@ internal sealed class MainForm : Form
         _lensSizeValue.ForeColor = Color.White; _lensSizeValue.Font = new Font(Font, FontStyle.Bold);
         panel.Controls.Add(_lensSizeValue);
         _thermalMode.DropDownStyle = ComboBoxStyle.DropDownList;
-        _thermalMode.Items.AddRange(new object[] { "Renkli termal", "Siyah-beyaz eşik filtresi" });
+        _thermalMode.Items.AddRange(new object[] { "Ironbow · klasik", "White Hot · beyaz sıcak", "Black Hot · siyah sıcak", "Green Phosphor · yeşil", "Amber · kehribar", "Yüksek kontrast · eşik" });
         _thermalMode.Location = new Point(27, 232); _thermalMode.Size = new Size(250, 30);
         _thermalMode.BackColor = Color.FromArgb(39, 49, 63); _thermalMode.ForeColor = Color.White;
         _thermalMode.SelectedIndexChanged += (_, _) => {
             if (!_updating && _thermalMode.SelectedIndex >= 0) _controller.SetThermalMode(_thermalMode.SelectedIndex);
         };
         panel.Controls.Add(_thermalMode);
-        _sdrToneMap.Text = "HDR ekran için SDR parlaklık eşleme";
+        _sdrToneMap.Text = "SDR ton eşleme (HDR parlaklık azaltma)";
         _sdrToneMap.Location = new Point(315, 235); _sdrToneMap.Size = new Size(250, 28);
         _sdrToneMap.ForeColor = Color.White; _sdrToneMap.BackColor = panel.BackColor;
         _sdrToneMap.CheckedChanged += (_, _) => { if (!_updating) _controller.SetSdrToneMap(_sdrToneMap.Checked); };
