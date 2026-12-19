@@ -15,8 +15,28 @@ internal sealed class ZoomOverlay : Form
     private readonly object _frameLock = new();
     private readonly object _renderLock = new();
     private byte[] _thermalPixels = Array.Empty<byte>();
+    private byte[] _sharpSrc = Array.Empty<byte>();
+    private byte[] _sharpDst = Array.Empty<byte>();
     private int _paintPending;
     private volatile bool _thermalEnabled;
+    private volatile bool _sharpenEnabled = true;
+    private readonly Resampler _resampler = new();
+    private byte[] _srcBytes = Array.Empty<byte>();
+    private byte[] _dstBytes = Array.Empty<byte>();
+    private volatile int _quality = (int)ScaleMode.Sharp;
+
+    public ScaleMode Quality => (ScaleMode)_quality;
+
+    public string QualityName => Quality switch
+    {
+        ScaleMode.Sharp => "Net (Lanczos)",
+        ScaleMode.Smooth => "Yumuşak (Bikübik)",
+        _ => "Piksel (Keskin kare)",
+    };
+
+    public void SetQuality(ScaleMode mode) => _quality = (int)mode;
+
+    public void CycleQuality() => _quality = (_quality + 1) % 3;
     private volatile bool _isVisible;
     private volatile bool _disposed;
     private int _lensSize = 300;
@@ -24,6 +44,12 @@ internal sealed class ZoomOverlay : Form
     public void ToggleThermal()
     {
         _thermalEnabled = !_thermalEnabled;
+        Invalidate();
+    }
+
+    public void ToggleSharpen()
+    {
+        _sharpenEnabled = !_sharpenEnabled;
         Invalidate();
     }
 
@@ -78,10 +104,13 @@ internal sealed class ZoomOverlay : Form
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
 
-        // Compact scope-sized lens. The previous 48%-of-screen lens covered
-        // a huge part of the game; keep the overlay close to a normal optic size.
-        var diameter = Math.Clamp((int)Math.Round(area.Height * 0.20), 190, 260);
-        diameter = Math.Min(diameter, Math.Min(area.Width, area.Height) - 32);
+        // Lens çapı 24'ün katıdır: 2x/4x/6x/8x için kaynak alan TAM sayı olur. Aksi halde
+        // (ör. 260/6 = 43,3) her kaynak piksel farklı genişlikte çizilir ve görüntü "bozuk piksel" olur.
+        // Çap, ekran ölçeklemesine (DPI) göre büyür; böylece 4K / %150 ekranda lens minicik kalmaz.
+        double dpiScale = Math.Max(1.0, DeviceDpi / 96.0);
+        var diameter = (int)Math.Round(Math.Clamp(area.Height * 0.22, 200 * dpiScale, 320 * dpiScale) / 24.0) * 24;
+        diameter = Math.Min(diameter, (Math.Min(area.Width, area.Height) - 32) / 24 * 24);
+        diameter = Math.Max(diameter, 96);
         _lensSize = diameter;
         Size = new Size(diameter, diameter);
         UpdateCircularRegion();
@@ -122,7 +151,9 @@ internal sealed class ZoomOverlay : Form
 
         var bounds = Screen.FromPoint(cursor).Bounds;
         var diameter = _lensSize;
-        var sourceSize = Math.Max(1, diameter / Math.Max(1, zoom));
+        int safeZoom = Math.Max(1, zoom);
+        // Use ceiling/rounded division so high zoom levels keep every available source pixel.
+        var sourceSize = Math.Max(1, (int)Math.Round(diameter / (double)safeZoom));
         sourceSize = Math.Min(sourceSize, Math.Min(bounds.Width, bounds.Height));
         var left = Math.Clamp(cursor.X - sourceSize / 2, bounds.Left, bounds.Right - sourceSize);
         var top = Math.Clamp(cursor.Y - sourceSize / 2, bounds.Top, bounds.Bottom - sourceSize);
@@ -132,8 +163,6 @@ internal sealed class ZoomOverlay : Form
         {
             if (_disposed || !_isVisible) return;
 
-            // The worker owns the capture and work bitmap. The UI paints a separate
-            // published frame, so expensive scaling never holds the paint lock.
             if (_capture == null || _capture.Width != sourceSize || _capture.Height != sourceSize)
             {
                 _capture?.Dispose();
@@ -154,33 +183,23 @@ internal sealed class ZoomOverlay : Form
             }
 
             using (var captureGraphics = Graphics.FromImage(_capture))
+            {
+                captureGraphics.CompositingMode = CompositingMode.SourceCopy;
                 captureGraphics.CopyFromScreen(captureRect.Location, Point.Empty, captureRect.Size,
                     CopyPixelOperation.SourceCopy);
-
-            using (var outputGraphics = Graphics.FromImage(_workingFrame))
-            {
-                // Use the high-quality resampler rather than the faster, softer
-                // Bicubic path. This cannot invent missing detail, but avoids
-                // throwing away additional edge information during enlargement.
-                outputGraphics.CompositingQuality = CompositingQuality.HighSpeed;
-                outputGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                outputGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                outputGraphics.SmoothingMode = SmoothingMode.None;
-                outputGraphics.DrawImage(_capture, new Rectangle(0, 0, diameter, diameter));
-                if (_thermalEnabled) ApplyThermal(_workingFrame);
             }
+
+            // GDI+ DrawImage yerine kendi büyütücümüz: kenar gölgesi yok, tam sayı oran, artı işaretiyle hizalı.
+            ScaleCapture(_capture, _workingFrame, sourceSize, diameter);
+            if (_thermalEnabled) ApplyThermal(_workingFrame);
 
             lock (_frameLock)
             {
                 if (_disposed || !_isVisible) return;
-                // Swap completed frames; OnPaint only holds this lock for the quick draw.
                 (_frame, _workingFrame) = (_workingFrame, _frame);
             }
         }
 
-        // Never paint directly from the worker thread.
-        // Coalesce UI invalidations: never let slow painting accumulate a queue of
-        // stale frames while the mouse is moving.
         if (!_disposed && IsHandleCreated && !IsDisposed &&
             Interlocked.Exchange(ref _paintPending, 1) == 0)
         {
@@ -201,10 +220,15 @@ internal sealed class ZoomOverlay : Form
         base.OnPaint(e);
         lock (_frameLock)
         {
-            if (_frame != null) e.Graphics.DrawImageUnscaled(_frame, 0, 0);
+            if (_frame != null)
+            {
+                e.Graphics.CompositingMode = CompositingMode.SourceCopy;
+                e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+                e.Graphics.PixelOffsetMode = PixelOffsetMode.None;
+                e.Graphics.DrawImageUnscaled(_frame, 0, 0);
+            }
         }
-        // Fixed center reticle: stays aligned with the center of the magnified view.
-        // Dark outline keeps the thin white crosshair visible on both bright and dark scenes.
+
         float cx = Width / 2f;
         float cy = Height / 2f;
         float arm = Math.Clamp(Math.Min(Width, Height) * 0.045f, 10f, 22f);
@@ -212,17 +236,77 @@ internal sealed class ZoomOverlay : Form
         using (var outline = new Pen(Color.FromArgb(210, 0, 0, 0), 3.2f))
         using (var reticle = new Pen(Color.FromArgb(245, 255, 255, 255), 1.35f))
         {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            e.Graphics.CompositingMode = CompositingMode.SourceOver;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             DrawReticleLines(e.Graphics, outline, cx, cy, arm, gap);
             DrawReticleLines(e.Graphics, reticle, cx, cy, arm, gap);
             e.Graphics.FillEllipse(Brushes.Black, cx - 2.1f, cy - 2.1f, 4.2f, 4.2f);
             e.Graphics.FillEllipse(Brushes.White, cx - 0.9f, cy - 0.9f, 1.8f, 1.8f);
         }
-
-        // No second circular outline here: it created the stray purple arc
-        // over the game image. The magnifier host owns the lens boundary.
     }
 
+    private void ScaleCapture(Bitmap capture, Bitmap output, int sourceSize, int diameter)
+    {
+        int srcLen = sourceSize * sourceSize * 4;
+        int dstLen = diameter * diameter * 4;
+        if (_srcBytes.Length != srcLen) _srcBytes = new byte[srcLen];
+        if (_dstBytes.Length != dstLen) _dstBytes = new byte[dstLen];
+
+        var srcRect = new Rectangle(0, 0, sourceSize, sourceSize);
+        var sd = capture.LockBits(srcRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try { Marshal.Copy(sd.Scan0, _srcBytes, 0, srcLen); }
+        finally { capture.UnlockBits(sd); }
+
+        _resampler.Scale(_srcBytes, sourceSize, sourceSize, _dstBytes, diameter, diameter, (ScaleMode)_quality, 0.5);
+
+        var dstRect = new Rectangle(0, 0, diameter, diameter);
+        var dd = output.LockBits(dstRect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try { Marshal.Copy(_dstBytes, 0, dd.Scan0, dstLen); }
+        finally { output.UnlockBits(dd); }
+    }
+
+    private void ApplyEdgeSharpen(Bitmap bitmap, float amount)
+    {
+        int w = bitmap.Width, h = bitmap.Height;
+        if (w < 3 || h < 3) return;
+        var rect = new Rectangle(0, 0, w, h);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = data.Stride;
+            int length = Math.Abs(stride) * h;
+            if (_sharpSrc.Length != length) _sharpSrc = new byte[length];
+            if (_sharpDst.Length != length) _sharpDst = new byte[length];
+
+            Marshal.Copy(data.Scan0, _sharpSrc, 0, length);
+            Array.Copy(_sharpSrc, _sharpDst, length);
+
+            for (int y = 1; y < h - 1; y++)
+            {
+                int row = y * stride;
+                int rowUp = (y - 1) * stride;
+                int rowDn = (y + 1) * stride;
+                for (int x = 1; x < w - 1; x++)
+                {
+                    int i = row + x * 4;
+                    int iL = i - 4;
+                    int iR = i + 4;
+                    int iU = rowUp + x * 4;
+                    int iD = rowDn + x * 4;
+
+                    for (int c = 0; c < 3; c++)
+                    {
+                        float center = _sharpSrc[i + c];
+                        float avg = (_sharpSrc[iL + c] + _sharpSrc[iR + c] + _sharpSrc[iU + c] + _sharpSrc[iD + c]) * 0.25f;
+                        float sharpened = center + (center - avg) * amount;
+                        _sharpDst[i + c] = (byte)Math.Clamp((int)Math.Round(sharpened), 0, 255);
+                    }
+                }
+            }
+            Marshal.Copy(_sharpDst, 0, data.Scan0, length);
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
 
     private void ApplyThermal(Bitmap bitmap)
     {
@@ -242,7 +326,6 @@ internal sealed class ZoomOverlay : Form
                 {
                     int i = row + x * 4;
                     double v = (pixels[i + 2] * 0.299 + pixels[i + 1] * 0.587 + pixels[i] * 0.114) / 255.0;
-                    // False-color thermal palette: black -> violet -> red -> orange -> yellow -> white.
                     double r, g, b;
                     if (v < 0.25) { double t = v / 0.25; r = 20 + 80*t; g = 0; b = 35 + 150*t; }
                     else if (v < 0.50) { double t = (v-0.25)/0.25; r = 100 + 155*t; g = 0; b = 185*(1-t); }
@@ -301,6 +384,8 @@ internal sealed class ZoomOverlay : Form
                 _capture?.Dispose();
                 _capture = null;
                 _thermalPixels = Array.Empty<byte>();
+                _sharpSrc = Array.Empty<byte>();
+                _sharpDst = Array.Empty<byte>();
             }
         }
         base.Dispose(disposing);
@@ -318,5 +403,3 @@ internal sealed class ZoomOverlay : Form
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);
 }
-
-
