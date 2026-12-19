@@ -15,6 +15,7 @@ internal sealed class ZoomOverlay : Form
     private readonly object _frameLock = new();
     private readonly object _renderLock = new();
     private byte[] _thermalPixels = Array.Empty<byte>();
+    private byte[] _filterPixels = Array.Empty<byte>();
     private byte[] _sharpSrc = Array.Empty<byte>();
     private byte[] _sharpDst = Array.Empty<byte>();
     private int _paintPending;
@@ -366,29 +367,33 @@ internal sealed class ZoomOverlay : Form
 
     // Highlight roll-off for the 8-bit desktop capture. Cannot restore HDR data
     // already clipped by the Windows capture path.
-    private static void ApplySdrToneMap(Bitmap bitmap)
+    private void ApplySdrToneMap(Bitmap bitmap)
     {
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
         try
         {
             int stride = data.Stride, length = Math.Abs(stride) * bitmap.Height;
-            var pixels = new byte[length];
+            if (_filterPixels.Length != length) _filterPixels = new byte[length];
+            var pixels = _filterPixels;
             Marshal.Copy(data.Scan0, pixels, 0, length);
             for (int y = 0; y < bitmap.Height; y++)
             for (int x = 0; x < bitmap.Width; x++)
             {
                 int i = y * stride + x * 4;
-                double lum = (pixels[i + 2] * 0.2126 + pixels[i + 1] * 0.7152 + pixels[i] * 0.0722) / 255.0;
-                if (lum <= 0.68) continue;
-                double scale = (0.68 + (lum - 0.68) * 0.42) / lum;
-                pixels[i] = (byte)Math.Clamp((int)Math.Round(pixels[i] * scale), 0, 255);
-                pixels[i + 1] = (byte)Math.Clamp((int)Math.Round(pixels[i + 1] * scale), 0, 255);
-                pixels[i + 2] = (byte)Math.Clamp((int)Math.Round(pixels[i + 2] * scale), 0, 255);
+                pixels[i] = ToneMapChannel(pixels[i]);
+                pixels[i + 1] = ToneMapChannel(pixels[i + 1]);
+                pixels[i + 2] = ToneMapChannel(pixels[i + 2]);
             }
             Marshal.Copy(pixels, 0, data.Scan0, length);
         }
         finally { bitmap.UnlockBits(data); }
+    }
+
+    private static byte ToneMapChannel(byte value)
+    {
+        if (value <= 173) return value;
+        return (byte)(173 + (value - 173) * 42 / 100);
     }
 
     // Brightness threshold only; not person segmentation or human detection.
@@ -456,6 +461,7 @@ internal sealed class ZoomOverlay : Form
                 _capture?.Dispose();
                 _capture = null;
                 _thermalPixels = Array.Empty<byte>();
+                _filterPixels = Array.Empty<byte>();
                 _sharpSrc = Array.Empty<byte>();
                 _sharpDst = Array.Empty<byte>();
             }
