@@ -169,6 +169,9 @@ internal sealed class ZoomOverlay : Form
 
         var bounds = Screen.FromPoint(cursor).Bounds;
         var diameter = _lensSize;
+        // Keep the expensive CPU resampling surface capped; the visible lens can still grow to 1000 px.
+        // The final enlargement is a lightweight paint operation instead of a larger Lanczos pass.
+        int renderDiameter = Math.Min(diameter, 640);
         int safeZoom = Math.Max(1, zoom);
         // Use ceiling/rounded division so high zoom levels keep every available source pixel.
         var sourceSize = Math.Max(1, (int)Math.Round(diameter / (double)safeZoom));
@@ -186,18 +189,18 @@ internal sealed class ZoomOverlay : Form
                 _capture?.Dispose();
                 _capture = new Bitmap(sourceSize, sourceSize, PixelFormat.Format32bppArgb);
             }
-            if (_frame == null || _frame.Width != diameter || _frame.Height != diameter)
+            if (_frame == null || _frame.Width != renderDiameter || _frame.Height != renderDiameter)
             {
                 lock (_frameLock)
                 {
                     _frame?.Dispose();
-                    _frame = new Bitmap(diameter, diameter, PixelFormat.Format32bppArgb);
+                    _frame = new Bitmap(renderDiameter, renderDiameter, PixelFormat.Format32bppArgb);
                 }
             }
-            if (_workingFrame == null || _workingFrame.Width != diameter || _workingFrame.Height != diameter)
+            if (_workingFrame == null || _workingFrame.Width != renderDiameter || _workingFrame.Height != renderDiameter)
             {
                 _workingFrame?.Dispose();
-                _workingFrame = new Bitmap(diameter, diameter, PixelFormat.Format32bppArgb);
+                _workingFrame = new Bitmap(renderDiameter, renderDiameter, PixelFormat.Format32bppArgb);
             }
 
             using (var captureGraphics = Graphics.FromImage(_capture))
@@ -211,7 +214,7 @@ internal sealed class ZoomOverlay : Form
             // Apply thermal color mapping to the small captured source BEFORE upscaling.
             // This processes up to 64x fewer pixels at 8x zoom, avoiding the thermal-mode FPS hit.
             if (_thermalEnabled) ApplyThermal(_capture);
-            ScaleCapture(_capture, _workingFrame, sourceSize, diameter);
+            ScaleCapture(_capture, _workingFrame, sourceSize, renderDiameter);
             if (_sdrToneMapEnabled) ApplySdrToneMap(_workingFrame);
 
             lock (_frameLock)
@@ -244,9 +247,10 @@ internal sealed class ZoomOverlay : Form
             if (_frame != null)
             {
                 e.Graphics.CompositingMode = CompositingMode.SourceCopy;
-                e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-                e.Graphics.PixelOffsetMode = PixelOffsetMode.None;
-                e.Graphics.DrawImageUnscaled(_frame, 0, 0);
+                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                // The cached frame is at most 640x640; paint scales it to the visible lens size.
+                e.Graphics.DrawImage(_frame, ClientRectangle, 0, 0, _frame.Width, _frame.Height, GraphicsUnit.Pixel);
             }
         }
 
