@@ -138,6 +138,12 @@ internal sealed class ZoomController : IDisposable
     private void CycleZoom() => SetLevel((_levelIndex + 1) % _levels.Length);
 
     public void SetZoom(int zoom) { var i = Array.IndexOf(_levels, zoom); SetLevel(i >= 0 ? i : 0); }
+    public int LensSize => _overlay.LensSize;
+    public void SetLensSize(int size) => _overlay.SetLensSize(size);
+    public bool SdrToneMapEnabled => _overlay.SdrToneMapEnabled;
+    public void SetSdrToneMap(bool enabled) => _overlay.SetSdrToneMap(enabled);
+    public int ThermalMode => _overlay.ThermalMode;
+    public void SetThermalMode(int mode) => _overlay.SetThermalMode(mode);
     public void ToggleFromUi() => Toggle();
     public int QualityIndex => (int)_overlay.Quality;
     public void SetQualityFromUi(int index) => _overlay.SetQuality((ScaleMode)Math.Clamp(index, 0, 2));
