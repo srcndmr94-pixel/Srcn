@@ -26,6 +26,8 @@ internal sealed class ZoomController : IDisposable
     private readonly ZoomOverlay _overlay = new();
     private readonly LowLevelMouseHook _mouseHook;
     private readonly HotKeyWindow _hotKeys;
+    private readonly System.Windows.Forms.Timer _mouseClickTimer = new();
+    private MouseButtons _pendingMouseButton = MouseButtons.None;
     private readonly System.Threading.Timer _refreshTimer;
     private readonly int[] _levels = [2, 4, 6, 8];
     private int _levelIndex = 0;
@@ -43,6 +45,8 @@ internal sealed class ZoomController : IDisposable
     public ZoomController()
     {
         _mouseHook = new LowLevelMouseHook(OnMouseButton);
+        _mouseClickTimer.Interval = SystemInformation.DoubleClickTime;
+        _mouseClickTimer.Tick += (_, _) => ProcessPendingMouseClick();
         _hotKeys = new HotKeyWindow();
         _hotKeys.HotKeyPressed += OnHotKey;
         // Capture runs on a worker thread; the WinForms UI remains responsive.
@@ -57,7 +61,7 @@ internal sealed class ZoomController : IDisposable
         _mouseHook.Install();
         var menu = new ContextMenuStrip();
         menu.Items.Add("Arayüzü aç", null, (_, _) => MainForm.Current?.ShowFromTray());
-        menu.Items.Add("Yakınlaştırmayı aç/kapat (F8)", null, (_, _) => Toggle());
+        menu.Items.Add("Fare yan tuşuna çift tıkla: Aç / Kapat", null, (_, _) => Toggle());
         menu.Items.Add("Büyütmeyi değiştir (F9)", null, (_, _) => CycleZoom());
         menu.Items.Add("Termal görüş (F1)", null, (_, _) => _overlay.ToggleThermal());
         menu.Items.Add("Görüntü kalitesini değiştir (F2)", null, (_, _) => CycleQualityFromUi());
@@ -69,13 +73,46 @@ internal sealed class ZoomController : IDisposable
 
     private void OnHotKey(int id)
     {
-        if (id == 1) Toggle();
         if (id == 2) CycleZoom();
         if (id == 3) _overlay.ToggleThermal();
         if (id == 4) CycleQualityFromUi();
     }
 
+    // A double-click on either mouse side button toggles the magnifier.
+    // A single click keeps the existing zoom-level adjustment behavior.
     private void OnMouseButton(MouseButtons button)
+    {
+        if (_disposed) return;
+
+        if (_pendingMouseButton != MouseButtons.None)
+        {
+            if (_pendingMouseButton == button)
+            {
+                _mouseClickTimer.Stop();
+                _pendingMouseButton = MouseButtons.None;
+                Toggle();
+                return;
+            }
+
+            _mouseClickTimer.Stop();
+            var previous = _pendingMouseButton;
+            _pendingMouseButton = MouseButtons.None;
+            ApplySingleMouseButton(previous);
+        }
+
+        _pendingMouseButton = button;
+        _mouseClickTimer.Start();
+    }
+
+    private void ProcessPendingMouseClick()
+    {
+        _mouseClickTimer.Stop();
+        var button = _pendingMouseButton;
+        _pendingMouseButton = MouseButtons.None;
+        if (button != MouseButtons.None) ApplySingleMouseButton(button);
+    }
+
+    private void ApplySingleMouseButton(MouseButtons button)
     {
         if (!_enabled) return;
         if (button == MouseButtons.XButton1) SetLevel(Math.Max(0, _levelIndex - 1));
@@ -162,6 +199,8 @@ internal sealed class ZoomController : IDisposable
         _enabled = false;
         _refreshTimer.Change(Timeout.Infinite, Timeout.Infinite);
         _refreshTimer.Dispose();
+        _mouseClickTimer.Stop();
+        _mouseClickTimer.Dispose();
         _mouseHook.Dispose();
         _hotKeys.HotKeyPressed -= OnHotKey;
         _hotKeys.Dispose();
@@ -280,7 +319,6 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
     public HotKeyWindow() => CreateHandle(new CreateParams());
     public void Register()
     {
-        Native.RegisterHotKey(Handle, 1, 0, (int)Keys.F8);
         Native.RegisterHotKey(Handle, 2, 0, (int)Keys.F9);
         Native.RegisterHotKey(Handle, 3, 0, (int)Keys.F1);
         Native.RegisterHotKey(Handle, 4, 0, (int)Keys.F2);
@@ -292,7 +330,6 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
     }
     public void Dispose()
     {
-        Native.UnregisterHotKey(Handle, 1);
         Native.UnregisterHotKey(Handle, 2);
         Native.UnregisterHotKey(Handle, 3);
         Native.UnregisterHotKey(Handle, 4);
