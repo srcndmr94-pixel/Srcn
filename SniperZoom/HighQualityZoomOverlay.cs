@@ -250,6 +250,12 @@ internal sealed class ZoomOverlay : Form
 
         float cx = Width / 2f;
         float cy = Height / 2f;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        for (int n = 4; n >= 1; n--)
+        {
+            using var rim = new Pen(Color.FromArgb(9 + n * 3, 210, 225, 245), n * 1.1f);
+            e.Graphics.DrawEllipse(rim, n, n, Width - n * 2, Height - n * 2);
+        }
         float arm = Math.Clamp(Math.Min(Width, Height) * 0.045f, 10f, 22f);
         float gap = Math.Clamp(arm * 0.38f, 4f, 8f);
         using (var outline = new Pen(Color.FromArgb(210, 0, 0, 0), 3.2f))
