@@ -112,7 +112,7 @@ internal sealed class MainForm : Form
         _hint.Location = new Point(28, 357);
         _hint.Size = new Size(585, 90);
         _hint.ForeColor = Color.FromArgb(155, 169, 186);
-        _hint.Text = "KISAYOLLAR\nF8  Aç / Kapat     F9  Zoom seviyesi     F2  Görüntü kalitesi     F1  Termal görüş\nFare yan tuşları  XButton1: azalt  ·  XButton2: artır\nFPS değeri büyütecin yakalama hızıdır; oyunun gerçek FPS değeri değildir.\nTermal görünüm sahte renk filtresidir; gerçek ısı ölçümü yapmaz.\nPencereyi kapatmak programdan tamamen çıkar.";
+        _hint.Text = "KISAYOLLAR\nFare yan tuşlarından herhangi birine çift tıkla: Aç / Kapat\nTek tık: XButton1 yakınlaştırmayı azaltır · XButton2 artırır\nF9  Zoom seviyesi     F2  Görüntü kalitesi     F1  Termal görüş\nFPS değeri büyütecin yakalama hızıdır; oyunun gerçek FPS değeri değildir.\nTermal görünüm sahte renk filtresidir; gerçek ısı ölçümü yapmaz.\nPencereyi kapatmak programdan tamamen çıkar.";
         Controls.Add(_hint);
 
         _uiTimer.Tick += (_, _) => RefreshStatus();
