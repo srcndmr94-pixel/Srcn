@@ -9,5 +9,6 @@
     <AssemblyName>SniperZoom</AssemblyName>
     <Product>Sniper Zoom</Product>
     <RootNamespace>SniperZoom</RootNamespace>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
 </Project>
