@@ -12,6 +12,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Download PresentMon
+        shell: pwsh
+        run: Invoke-WebRequest -Uri "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe" -OutFile ".\SniperZoom\PresentMon.exe"
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
