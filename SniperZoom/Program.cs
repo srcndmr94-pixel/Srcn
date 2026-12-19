@@ -29,6 +29,10 @@ internal sealed class ZoomController : IDisposable
     private readonly System.Windows.Forms.Timer _mouseClickTimer = new();
     private MouseButtons _pendingMouseButton = MouseButtons.None;
     private readonly System.Threading.Timer _refreshTimer;
+    private readonly PresentMonTracker _presentMon = new();
+    private long _lastTargetCheck;
+    private double _gameFps;
+    public double GameFps => Volatile.Read(ref _gameFps);
     private readonly int[] _levels = [2, 4, 6, 8];
     private int _levelIndex = 0;
     private volatile bool _enabled;
@@ -44,6 +48,7 @@ internal sealed class ZoomController : IDisposable
 
     public ZoomController()
     {
+        _presentMon.FpsUpdated += fps => Volatile.Write(ref _gameFps, fps);
         _mouseHook = new LowLevelMouseHook(OnMouseButton);
         _mouseClickTimer.Interval = SystemInformation.DoubleClickTime;
         _mouseClickTimer.Tick += (_, _) => ProcessPendingMouseClick();
@@ -125,12 +130,14 @@ internal sealed class ZoomController : IDisposable
         if (_enabled)
         {
             _lastUpdateTimestamp = 0;
+            _lastTargetCheck = 0;
             _overlay.ShowOverlay();
             _refreshTimer.Change(0, Timeout.Infinite);
         }
         else
         {
             _refreshTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            _presentMon.Stop();
             _overlay.HideOverlay();
         }
     }
@@ -165,6 +172,14 @@ internal sealed class ZoomController : IDisposable
         try
         {
             long started = Stopwatch.GetTimestamp();
+            if (started - _lastTargetCheck > Stopwatch.Frequency / 2)
+            {
+                _lastTargetCheck = started;
+                IntPtr foreground = Native.GetForegroundWindow();
+                Native.GetWindowThreadProcessId(foreground, out uint foregroundPid);
+                int targetPid = foregroundPid == (uint)Environment.ProcessId ? 0 : (int)foregroundPid;
+                if (targetPid > 0) _presentMon.Start(targetPid); else _presentMon.Stop();
+            }
             if (_lastUpdateTimestamp != 0)
             {
                 double intervalMs = (started - _lastUpdateTimestamp) * 1000.0 / Stopwatch.Frequency;
@@ -177,10 +192,12 @@ internal sealed class ZoomController : IDisposable
             double elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             _averageUpdateMs = _averageUpdateMs * 0.80 + elapsedMs * 0.20;
 
-            // Request up to 120 capture FPS (8.33 ms start-to-start).
-            // The actual rate remains limited by capture, scaling, desktop composition and hardware.
-            // This is measured magnifier capture FPS, not the game's presentation FPS.
-            const double targetFrameMs = 1000.0 / 120.0;
+            // Match the foreground application's measured Present cadence.
+            // Use 60 FPS until PresentMon has enough samples; cap scheduling at 360 FPS.
+            double targetFps = _presentMon.Fps;
+            if (targetFps < 15 || double.IsNaN(targetFps) || double.IsInfinity(targetFps)) targetFps = 60;
+            targetFps = Math.Clamp(targetFps, 15, 360);
+            double targetFrameMs = 1000.0 / targetFps;
             nextDelayMs = Math.Max(1, (int)Math.Ceiling(targetFrameMs - elapsedMs));
         }
         catch (ObjectDisposedException) { }
@@ -204,6 +221,7 @@ internal sealed class ZoomController : IDisposable
         _enabled = false;
         _refreshTimer.Change(Timeout.Infinite, Timeout.Infinite);
         _refreshTimer.Dispose();
+        _presentMon.Dispose();
         _mouseClickTimer.Stop();
         _mouseClickTimer.Dispose();
         _mouseHook.Dispose();
@@ -406,6 +424,11 @@ internal static class Native
     }
 
     internal delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    internal static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
     [DllImport("Magnification.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
