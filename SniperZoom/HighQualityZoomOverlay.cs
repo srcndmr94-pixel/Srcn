@@ -328,11 +328,6 @@ internal sealed class ZoomOverlay : Form
 
     private void ApplyThermal(Bitmap bitmap)
     {
-        if (_thermalMode == 1)
-        {
-            ApplyMonochromeThreshold(bitmap);
-            return;
-        }
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
         try
@@ -343,21 +338,26 @@ internal sealed class ZoomOverlay : Form
             byte[] pixels = _thermalPixels;
             Marshal.Copy(data.Scan0, pixels, 0, length);
             for (int y = 0; y < bitmap.Height; y++)
+            for (int x = 0; x < bitmap.Width; x++)
             {
-                int row = y * stride;
-                for (int x = 0; x < bitmap.Width; x++)
+                int i = y * stride + x * 4;
+                int lum = (pixels[i + 2] * 77 + pixels[i + 1] * 150 + pixels[i] * 29) >> 8;
+                byte rr, gg, bb;
+                switch (_thermalMode)
                 {
-                    int i = row + x * 4;
-                    double v = (pixels[i + 2] * 0.299 + pixels[i + 1] * 0.587 + pixels[i] * 0.114) / 255.0;
-                    double r, g, b;
-                    if (v < 0.25) { double t = v / 0.25; r = 20 + 80*t; g = 0; b = 35 + 150*t; }
-                    else if (v < 0.50) { double t = (v-0.25)/0.25; r = 100 + 155*t; g = 0; b = 185*(1-t); }
-                    else if (v < 0.75) { double t = (v-0.50)/0.25; r = 255; g = 150*t; b = 0; }
-                    else { double t = (v-0.75)/0.25; r = 255; g = 150 + 105*t; b = 255*t; }
-                    pixels[i] = (byte)Math.Clamp((int)b, 0, 255);
-                    pixels[i + 1] = (byte)Math.Clamp((int)g, 0, 255);
-                    pixels[i + 2] = (byte)Math.Clamp((int)r, 0, 255);
+                    case 1: rr = gg = bb = (byte)lum; break;
+                    case 2: rr = gg = bb = (byte)(255 - lum); break;
+                    case 3: rr = (byte)(lum / 7); gg = (byte)lum; bb = (byte)(lum / 5); break;
+                    case 4: rr = (byte)lum; gg = (byte)(lum * 3 / 4); bb = (byte)(lum / 12); break;
+                    case 5: rr = gg = bb = lum >= 122 ? (byte)255 : (byte)0; break;
+                    default:
+                        if (lum < 64) { rr = (byte)(lum * 2); gg = 0; bb = (byte)(lum * 3); }
+                        else if (lum < 128) { rr = (byte)(128 + (lum - 64) * 2); gg = 0; bb = (byte)(192 - (lum - 64) * 3); }
+                        else if (lum < 192) { rr = 255; gg = (byte)((lum - 128) * 2); bb = 0; }
+                        else { rr = 255; gg = (byte)Math.Min(255, 128 + (lum - 192) * 2); bb = (byte)((lum - 192) * 4); }
+                        break;
                 }
+                pixels[i] = bb; pixels[i + 1] = gg; pixels[i + 2] = rr;
             }
             Marshal.Copy(pixels, 0, data.Scan0, length);
         }
