@@ -27,10 +27,15 @@ internal sealed class PresentMonTracker : IDisposable
         lock (_gate)
         {
             if (_processId == processId && _process is { HasExited: false }) return true;
+        }
+        // Stop the previous target immediately when focus changes; cooldown only
+        // prevents repeatedly spawning a failing PresentMon process for one target.
+        Stop();
+        lock (_gate)
+        {
             if (DateTime.UtcNow - _lastAttempt < TimeSpan.FromSeconds(4)) return false;
             _lastAttempt = DateTime.UtcNow;
         }
-        Stop();
         string exe = Path.Combine(AppContext.BaseDirectory, "PresentMon.exe");
         if (!File.Exists(exe)) return false;
         try
