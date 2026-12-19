@@ -82,7 +82,8 @@ internal sealed class Resampler
             }
         }
 
-        if (mode == ScaleMode.Sharp) Sharpen(dst, dw, dh, 0.35f);
+        // Lanczos-3 already gives a crisp reconstruction. Skip a second full-frame
+        // unsharp pass: it adds substantial CPU cost at large lens sizes.
     }
 
     private static byte Clamp(float v) => v <= 0f ? (byte)0 : v >= 255f ? (byte)255 : (byte)(v + 0.5f);
