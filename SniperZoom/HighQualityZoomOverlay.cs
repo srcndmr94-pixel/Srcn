@@ -19,6 +19,8 @@ internal sealed class ZoomOverlay : Form
     private byte[] _sharpDst = Array.Empty<byte>();
     private int _paintPending;
     private volatile bool _thermalEnabled;
+    private volatile int _thermalMode;
+    private volatile bool _sdrToneMapEnabled;
     private volatile bool _sharpenEnabled = true;
     private readonly Resampler _resampler = new();
     private byte[] _srcBytes = Array.Empty<byte>();
@@ -40,6 +42,24 @@ internal sealed class ZoomOverlay : Form
     private volatile bool _isVisible;
     private volatile bool _disposed;
     private int _lensSize = 300;
+    public int LensSize => _lensSize;
+    public bool SdrToneMapEnabled => _sdrToneMapEnabled;
+    public int ThermalMode => _thermalMode;
+    public void SetLensSize(int size)
+    {
+        int bounded = (int)Math.Round(Math.Clamp(size, 160, 640) / 16.0) * 16;
+        _lensSize = bounded;
+        if (IsHandleCreated && _isVisible)
+        {
+            var center = new Point(Left + Width / 2, Top + Height / 2);
+            Size = new Size(bounded, bounded);
+            Location = new Point(center.X - bounded / 2, center.Y - bounded / 2);
+            UpdateCircularRegion();
+            SetWindowPos(Handle, new IntPtr(-1), Left, Top, Width, Height, 0x0010 | 0x0040);
+        }
+    }
+    public void SetSdrToneMap(bool enabled) => _sdrToneMapEnabled = enabled;
+    public void SetThermalMode(int mode) => _thermalMode = Math.Clamp(mode, 0, 1);
 
     public void ToggleThermal()
     {
@@ -191,6 +211,7 @@ internal sealed class ZoomOverlay : Form
 
             // GDI+ DrawImage yerine kendi büyütücümüz: kenar gölgesi yok, tam sayı oran, artı işaretiyle hizalı.
             ScaleCapture(_capture, _workingFrame, sourceSize, diameter);
+            if (_sdrToneMapEnabled) ApplySdrToneMap(_workingFrame);
             if (_thermalEnabled) ApplyThermal(_workingFrame);
 
             lock (_frameLock)
@@ -310,6 +331,11 @@ internal sealed class ZoomOverlay : Form
 
     private void ApplyThermal(Bitmap bitmap)
     {
+        if (_thermalMode == 1)
+        {
+            ApplyMonochromeThreshold(bitmap);
+            return;
+        }
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
         try
@@ -335,6 +361,56 @@ internal sealed class ZoomOverlay : Form
                     pixels[i + 1] = (byte)Math.Clamp((int)g, 0, 255);
                     pixels[i + 2] = (byte)Math.Clamp((int)r, 0, 255);
                 }
+            }
+            Marshal.Copy(pixels, 0, data.Scan0, length);
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
+
+    // Highlight roll-off for the 8-bit desktop capture. Cannot restore HDR data
+    // already clipped by the Windows capture path.
+    private static void ApplySdrToneMap(Bitmap bitmap)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = data.Stride, length = Math.Abs(stride) * bitmap.Height;
+            var pixels = new byte[length];
+            Marshal.Copy(data.Scan0, pixels, 0, length);
+            for (int y = 0; y < bitmap.Height; y++)
+            for (int x = 0; x < bitmap.Width; x++)
+            {
+                int i = y * stride + x * 4;
+                double lum = (pixels[i + 2] * 0.2126 + pixels[i + 1] * 0.7152 + pixels[i] * 0.0722) / 255.0;
+                if (lum <= 0.68) continue;
+                double scale = (0.68 + (lum - 0.68) * 0.42) / lum;
+                pixels[i] = (byte)Math.Clamp((int)Math.Round(pixels[i] * scale), 0, 255);
+                pixels[i + 1] = (byte)Math.Clamp((int)Math.Round(pixels[i + 1] * scale), 0, 255);
+                pixels[i + 2] = (byte)Math.Clamp((int)Math.Round(pixels[i + 2] * scale), 0, 255);
+            }
+            Marshal.Copy(pixels, 0, data.Scan0, length);
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
+
+    // Brightness threshold only; not person segmentation or human detection.
+    private static void ApplyMonochromeThreshold(Bitmap bitmap)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = data.Stride, length = Math.Abs(stride) * bitmap.Height;
+            var pixels = new byte[length];
+            Marshal.Copy(data.Scan0, pixels, 0, length);
+            for (int y = 0; y < bitmap.Height; y++)
+            for (int x = 0; x < bitmap.Width; x++)
+            {
+                int i = y * stride + x * 4;
+                double lum = (pixels[i + 2] * 0.299 + pixels[i + 1] * 0.587 + pixels[i] * 0.114) / 255.0;
+                byte v = lum >= 0.48 ? (byte)255 : (byte)0;
+                pixels[i] = pixels[i + 1] = pixels[i + 2] = v;
             }
             Marshal.Copy(pixels, 0, data.Scan0, length);
         }
